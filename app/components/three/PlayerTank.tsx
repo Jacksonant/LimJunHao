@@ -252,13 +252,82 @@ const PlayerTank = React.forwardRef<THREE.Group, PlayerTankProps>(
         }
       };
 
+      // Mouse controls: left click = fire cannon, right click = rear view
+      const handleMouseDown = (event: MouseEvent) => {
+        if (!isActive || gameOver) return;
+        if (event.button === 0) {
+          // Left click — fire cannon (same logic as Enter key)
+          if (!isFiring && !cannonCooldown && tankRef.current) {
+            setIsFiring(true);
+            setShowSmoke(true);
+            setShowShell(true);
+            setCannonCooldown(true);
+
+            const tankRotation = tankRef.current.rotation.y;
+            const gunPos = new THREE.Vector3();
+            tankRef.current.getWorldPosition(gunPos);
+            gunPos.y += 0.9;
+            gunPos.x += Math.cos(tankRotation) * 3;
+            gunPos.z -= Math.sin(tankRotation) * 3;
+
+            const shellVelocity = new THREE.Vector3(
+              Math.cos(tankRotation) * 0.8,
+              0,
+              -Math.sin(tankRotation) * 0.8
+            );
+
+            onProjectile({
+              id: projectileId.current++,
+              position: gunPos.clone(),
+              velocity: shellVelocity,
+              type: "shell",
+              life: 300,
+              rotation: tankRotation,
+              owner: "player",
+            });
+
+            if (cannonAudioRef.current) {
+              cannonAudioRef.current.currentTime = 0;
+              cannonAudioRef.current.play();
+            }
+
+            setTimeout(() => setIsFiring(false), 300);
+            setTimeout(() => setShowSmoke(false), 1000);
+            setTimeout(() => setShowShell(false), 500);
+            setTimeout(() => setCannonCooldown(false), 1500);
+          }
+        } else if (event.button === 2) {
+          // Right click — rear view (same as holding B)
+          event.preventDefault();
+          setKeys((prev) => ({ ...prev, b: true }));
+        }
+      };
+
+      const handleMouseUp = (event: MouseEvent) => {
+        if (event.button === 2) {
+          // Release right click — stop rear view
+          setKeys((prev) => ({ ...prev, b: false }));
+        }
+      };
+
+      const handleContextMenu = (event: Event) => {
+        // Prevent the browser context menu on right click
+        event.preventDefault();
+      };
+
       window.addEventListener("keydown", handleKeyDown);
       window.addEventListener("keyup", handleKeyUp);
+      window.addEventListener("mousedown", handleMouseDown);
+      window.addEventListener("mouseup", handleMouseUp);
+      window.addEventListener("contextmenu", handleContextMenu);
       return () => {
         window.removeEventListener("keydown", handleKeyDown);
         window.removeEventListener("keyup", handleKeyUp);
+        window.removeEventListener("mousedown", handleMouseDown);
+        window.removeEventListener("mouseup", handleMouseUp);
+        window.removeEventListener("contextmenu", handleContextMenu);
       };
-    }, [cannonCooldown, isFiring, isMachineGunFiring, isActive, onProjectile]);
+    }, [cannonCooldown, isFiring, isMachineGunFiring, isActive, onProjectile, gameOver]);
 
     useFrame((state) => {
       // Animate material

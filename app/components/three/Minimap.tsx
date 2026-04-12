@@ -35,7 +35,11 @@ const Minimap: React.FC<MinimapProps> = ({ playerPosition, enemyPosition, bounda
         boxShadow: '0 4px 12px rgba(0, 0, 0, 0.4)',
         transition: 'all 0.3s ease',
         cursor: 'pointer',
-        overflow: 'hidden'
+        overflow: 'hidden',
+        // The parent fullscreen wrapper has pointerEvents:"none" so the
+        // 3D canvas below can receive mouse input. Opt the minimap itself
+        // back in so the click-to-expand works.
+        pointerEvents: 'auto',
       }}
       onClick={() => setIsExpanded(!isExpanded)}
     >
