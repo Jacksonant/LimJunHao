@@ -52,7 +52,8 @@ const NorthKorea: React.FC = () => {
   // broadcast their own state at 10Hz and render each other via RemoteTank.
   const [lobbyComplete, setLobbyComplete] = useState(false);
   const [selfTankId, setSelfTankId] = useState<TankId>("dprk");
-  const multiplayerMode = true;
+  // null = mode not chosen yet, false = offline, true = online
+  const [multiplayerMode, setMultiplayerMode] = useState<boolean | null>(null);
   const room = useRoom();
   const anonId = typeof window !== "undefined" ? getAnonId() : "";
 
@@ -116,11 +117,15 @@ const NorthKorea: React.FC = () => {
   // Only open the realtime websocket once the player actually clicks
   // play. Visitors who load the page but never join don't burn a free-tier
   // realtime connection slot (cap = 200 concurrent on Supabase Free).
-  const stateChannel = useStateChannel(room.roomId, anonId, {
-    onProjectile: handleRemoteProjectile,
-    onKills: handleKills,
-    enabled: isPlaying,
-  });
+  const stateChannel = useStateChannel(
+    multiplayerMode ? room.roomId : null,
+    anonId,
+    {
+      onProjectile: handleRemoteProjectile,
+      onKills: handleKills,
+      enabled: multiplayerMode && isPlaying,
+    },
+  );
   const remoteBossState = stateChannel.boss;
   const showScoreboard = !!remoteBossState && remoteBossState.hp <= 0;
 
@@ -217,7 +222,7 @@ const NorthKorea: React.FC = () => {
   const playerPositionRef = useRef(playerPosition);
   playerPositionRef.current = playerPosition;
   useEffect(() => {
-    if (!isPlaying || !anonId || !room.roomId) return;
+    if (!multiplayerMode || !isPlaying || !anonId || !room.roomId) return;
     const tick = () => {
       const pos = playerPositionRef.current;
       void fetch("/api/player/heartbeat", {
@@ -242,14 +247,14 @@ const NorthKorea: React.FC = () => {
   // backend can sleep freely between active sessions when nobody's
   // playing — no cost to wake on the next visit, just a ~30s delay.
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!multiplayerMode || !isPlaying) return;
     const tick = () => {
       void fetch("/api/boss/health").catch(() => undefined);
     };
     tick();
     const interval = setInterval(tick, 10 * 60 * 1000);
     return () => clearInterval(interval);
-  }, [isPlaying]);
+  }, [multiplayerMode, isPlaying]);
 
 
   // Try to claim a pickup. Backend arbitrates first-wins. On success the
@@ -398,21 +403,101 @@ const NorthKorea: React.FC = () => {
 
   return (
     <section id="hero" style={{ height: "100vh", position: "relative" }}>
-      {/* Multiplayer lobby — shows before the click-to-play gate */}
-      {!lobbyComplete && (
+      {/* Mode selection → lobby (online) → play */}
+      {multiplayerMode === null && !isPlaying && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 30,
+            background: "rgba(0,0,0,0.7)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backdropFilter: "blur(5px)",
+          }}
+        >
+          <div style={{ textAlign: "center", color: "white", maxWidth: 420 }}>
+            <h2 style={{ fontSize: "2rem", fontWeight: 700, marginBottom: "0.5rem" }}>
+              Tank Battle
+            </h2>
+            <p style={{ fontSize: "1.1rem", opacity: 0.9, marginBottom: "2rem" }}>
+              Select game mode
+            </p>
+
+            <div style={{ display: "flex", gap: "1rem", justifyContent: "center" }}>
+              {/* Offline */}
+              <button
+                onClick={() => {
+                  setMultiplayerMode(false);
+                  setIsPlaying(true);
+                }}
+                style={{
+                  padding: "1rem 2rem",
+                  fontSize: "1.1rem",
+                  fontWeight: 600,
+                  border: "2px solid rgba(255,255,255,0.5)",
+                  borderRadius: 12,
+                  background: "rgba(255,255,255,0.1)",
+                  color: "white",
+                  cursor: "pointer",
+                  transition: "all 0.2s ease",
+                  minWidth: 160,
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = "rgba(255,255,255,0.25)";
+                  e.currentTarget.style.transform = "scale(1.05)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = "rgba(255,255,255,0.1)";
+                  e.currentTarget.style.transform = "scale(1)";
+                }}
+              >
+                Offline
+                <div style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: 4 }}>
+                  Single Player vs AI
+                </div>
+              </button>
+
+              {/* Online (disabled) */}
+              <button
+                disabled
+                style={{
+                  padding: "1rem 2rem",
+                  fontSize: "1.1rem",
+                  fontWeight: 600,
+                  border: "2px solid rgba(255,255,255,0.15)",
+                  borderRadius: 12,
+                  background: "rgba(255,255,255,0.03)",
+                  color: "rgba(255,255,255,0.3)",
+                  cursor: "not-allowed",
+                  minWidth: 160,
+                  position: "relative",
+                }}
+              >
+                Online
+                <div style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: 4 }}>
+                  Coming Soon
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Multiplayer lobby (online mode only) */}
+      {multiplayerMode === true && !lobbyComplete && (
         <LobbyOverlay
           onReady={(opts) => {
             setSelfTankId(opts.tankId);
             setLobbyComplete(true);
-            // Fire and forget: join the presence channel in the background.
-            // If it fails, the single-player experience still works.
             void room.join(opts);
           }}
         />
       )}
 
-      {/* Play Button Overlay (gated behind the lobby) */}
-      {lobbyComplete && !isPlaying && (
+      {/* Play button after lobby (online mode only) */}
+      {multiplayerMode === true && lobbyComplete && !isPlaying && (
         <div
           style={{
             position: "absolute",
@@ -427,16 +512,11 @@ const NorthKorea: React.FC = () => {
           }}
           onClick={() => setIsPlaying(true)}
         >
-          <div
-            style={{
-              textAlign: "center",
-              color: "white",
-            }}
-          >
+          <div style={{ textAlign: "center", color: "white" }}>
             <div
               style={{
-                width: "100px",
-                height: "100px",
+                width: 100,
+                height: 100,
                 borderRadius: "50%",
                 background: "rgba(255,255,255,0.2)",
                 display: "flex",
@@ -462,21 +542,15 @@ const NorthKorea: React.FC = () => {
                   borderLeft: "25px solid white",
                   borderTop: "15px solid transparent",
                   borderBottom: "15px solid transparent",
-                  marginLeft: "8px",
+                  marginLeft: 8,
                 }}
               />
             </div>
-            <h2
-              style={{
-                fontSize: "2rem",
-                fontWeight: "700",
-                marginBottom: "0.5rem",
-              }}
-            >
-              🎮 Tank Battle
+            <h2 style={{ fontSize: "2rem", fontWeight: 700, marginBottom: "0.5rem" }}>
+              Tank Battle Online
             </h2>
             <p style={{ fontSize: "1.1rem", opacity: 0.9 }}>
-              Click to start the interactive tank experience
+              Click to start
             </p>
           </div>
         </div>
@@ -552,6 +626,7 @@ const NorthKorea: React.FC = () => {
             onSkid={playSkidSound}
           />
           <OrbitControls
+            makeDefault
             enabled={isPlaying}
             enableZoom={isPlaying}
             enablePan={isPlaying}
