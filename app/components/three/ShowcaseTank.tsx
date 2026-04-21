@@ -817,6 +817,13 @@ function buildCamKeys(HEROES: Heroes): CamKey[] {
 // Drive start for driveT calculation in useFrame.
 const DRIVE_START_T = 1 - CAMERA_STYLE.timing.drive;
 
+// Ring-buffer depth for concurrent mirror-floor splash sources. Each
+// click allocates a slot here; the shader sums wave contributions from
+// all slots, so new clicks layer fresh ripples on top of in-flight ones
+// instead of replacing them. Kept modest to bound per-vertex cost in
+// the floor + reflection shaders.
+const NUM_SOURCES = 5;
+
 // Catmull-Rom interpolation of a single scalar. Passes exactly through p1
 // and p2 with tangents derived from p0 and p3, giving C1-continuous motion
 // through every keyframe.
@@ -1134,94 +1141,51 @@ const ShowcaseTank: React.FC<ShowcaseTankProps> = ({ progressRef }) => {
   // ── LIQUID MIRROR — fluid floor + reflection swirl ──────────────────
   // Shared uniforms drive BOTH the mirror floor surface shader AND the
   // flipped-tank clone's vertex warp (injected via onBeforeCompile on
-  // every material of the mirror scene). This way, dragging the mouse
-  // fast causes the floor to ripple AND the reflection to swirl in
-  // coherence — they read as one liquid system, not two parallel effects.
+  // every material of the mirror scene). One coherent liquid system
+  // across both surfaces.
   //
-  //   uFluidTime    — monotonic seconds, drives ambient caustic + ripple.
-  //   uFluidMouse   — normalized [0,1] NDC mouse position (Y flipped).
-  //   uFluidEnergy  — scalar in [0, 1.5] accumulated from mouse speed;
-  //                   decays each frame. High energy = visible swirl.
-  //   uFluidDrive   — driveT gate (0 pre-drive, 1 in finale). Masks the
-  //                   whole effect so the showcase views stay still.
+  // Multi-source splash model: we maintain a ring buffer of NUM_SOURCES
+  // concurrent wave origins. Each click writes a fresh origin into the
+  // next slot (its own position, spawn time, and independently-decaying
+  // energy), so new ripples appear at the click location WITHOUT
+  // cancelling the still-propagating rings from previous clicks.
+  //
+  //   uFluidTime     — monotonic seconds, shared wall clock.
+  //   uFluidDrive    — driveT gate (0 pre-drive, 1 in finale).
+  //   uSplashPos[i]  — world-space (X, Z) of splash i's origin.
+  //   uSplashTime[i] — time at which splash i was spawned (for age).
+  //   uSplashEnergy[i] — per-source amplitude; decays independently
+  //                      so old ripples fade out while new ones keep
+  //                      their full punch.
   const fluidUniforms = useMemo(
     () => ({
-      uFluidTime:   { value: 0 },
-      // World-space (X, Z) mouse projection onto the floor plane. The
-      // screen-NDC mouse is raycast against y = tankBottomY each frame
-      // (in useFrame, see below) so that shaders can compute distance
-      // in the same units the plane is measured in (metres).
-      uFluidMouse:  { value: new THREE.Vector2(0, 0) },
-      uFluidEnergy: { value: 0 },
-      uFluidDrive:  { value: 0 },
-      // Timestamp of the most recent splash (click or hover surge). The
-      // wave shader uses (uFluidTime - uFluidSplashTime) as ripple age
-      // so the wave-front travels outward from the impact point instead
-      // of collapsing instantly (which happens if you use uFluidTime
-      // directly — it grows unbounded and kills amplitudes).
-      uFluidSplashTime: { value: -1000 },
+      uFluidTime:    { value: 0 },
+      uFluidDrive:   { value: 0 },
+      uSplashPos:    { value: Array.from({ length: NUM_SOURCES }, () => new THREE.Vector2(0, 0)) },
+      uSplashTime:   { value: new Array<number>(NUM_SOURCES).fill(-1000) },
+      uSplashEnergy: { value: new Array<number>(NUM_SOURCES).fill(0) },
     }),
     [],
   );
-  // Per-frame mouse tracking state. Stored in a ref (not state) so the
-  // mousemove handler doesn't trigger React re-renders at 120 Hz.
-  //   x, y       — latest normalized device coords (0..1, Y flipped).
-  //   lastX, lastY — previous frame's coords (used for velocity).
-  //   lastT      — timestamp ms (for dt).
-  //   energy     — integrated speed, decayed each frame in useFrame.
-  const fluidStateRef = useRef({
-    x: 0.5, y: 0.5,
-    lastX: 0.5, lastY: 0.5,
-    lastT: 0,
-    energy: 0,
-    // Timestamp (ms) of the last hover-triggered splash. Throttles
-    // uFluidSplashTime re-stamps so the wavefront can actually travel.
-    lastSplashMs: 0,
-  });
-  // Scratch vectors for the per-frame screen → floor raycast so we
-  // don't allocate in useFrame. Reused every tick.
-  const rayV = useRef(new THREE.Vector3());
-  const rayDir = useRef(new THREE.Vector3());
+  // Write-cursor for the splash ring buffer. Each click advances it,
+  // so clicks cycle through slots 0..N-1..0 and overwrite the oldest
+  // source once all slots are in use.
+  const splashCursor = useRef(0);
 
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      const f = fluidStateRef.current;
-      const nx = e.clientX / window.innerWidth;
-      const ny = 1 - e.clientY / window.innerHeight;  // flip Y for shader UV
-      const now = performance.now();
-      const dt = Math.max(1 / 240, (now - f.lastT) / 1000);
-      const dx = nx - f.lastX;
-      const dy = ny - f.lastY;
-      const speed = Math.hypot(dx, dy) / dt;  // normalized units / sec
-      // Hover feeds only the cursor-halo "tail" — energy builds with
-      // motion and paints a soft glow under the pointer via the halo
-      // term in the floor fragment shader. We intentionally do NOT
-      // stamp uFluidSplashTime here: without a fresh splash, age keeps
-      // growing and the wavefront mask has already propagated off to
-      // infinity, so no new concentric rings form. Rings are reserved
-      // for clicks (see onFloorClick).
-      f.energy = Math.min(1.2, f.energy + speed * 0.35);
-      f.x = nx;
-      f.y = ny;
-      f.lastX = nx;
-      f.lastY = ny;
-      f.lastT = now;
-    };
-    window.addEventListener('mousemove', onMove, { passive: true });
-    return () => window.removeEventListener('mousemove', onMove);
-  }, []);
-
-  // Click-to-splash — hitting the mirror floor punches a big, sharp
-  // energy spike at the exact click point. Uses event.point (world-
-  // space hit from R3F's raycaster) so it lines up with geometry, not
+  // Click-to-splash — hitting the mirror floor punches a fresh wave
+  // origin at the exact click point. Uses event.point (world-space
+  // hit from R3F's raycaster) so it lines up with geometry, not
   // screen-space. Stable callback so the mesh prop doesn't churn.
+  //
+  // Every click occupies its own slot in the ring buffer, so a new
+  // ripple radiates outward from the click location while older
+  // ripples continue propagating unchanged.
   const onFloorClick = useCallback((e: { point: THREE.Vector3 }) => {
-    const f = fluidStateRef.current;
-    fluidUniforms.uFluidMouse.value.set(e.point.x, e.point.z);
-    fluidUniforms.uFluidSplashTime.value = fluidUniforms.uFluidTime.value;
-    // Click is a stronger impulse than hover, but still bounded so the
-    // wavelets stay fine-grained rather than turning into a dome.
-    f.energy = Math.min(1.5, f.energy + 0.55);
+    const idx = splashCursor.current;
+    fluidUniforms.uSplashPos.value[idx].set(e.point.x, e.point.z);
+    fluidUniforms.uSplashTime.value[idx] = fluidUniforms.uFluidTime.value;
+    fluidUniforms.uSplashEnergy.value[idx] = 1.2;
+    splashCursor.current = (idx + 1) % NUM_SOURCES;
   }, [fluidUniforms]);
 
   const {
@@ -1418,69 +1382,67 @@ const ShowcaseTank: React.FC<ShowcaseTankProps> = ({ progressRef }) => {
         // We displace on X/Z (horizontal plane) so the reflection looks
         // like the tank's shape is being bent by wavelets, not lifted.
         c.onBeforeCompile = (shader) => {
-          shader.uniforms.uFluidTime       = fluidUniforms.uFluidTime;
-          shader.uniforms.uFluidMouse      = fluidUniforms.uFluidMouse;
-          shader.uniforms.uFluidEnergy     = fluidUniforms.uFluidEnergy;
-          shader.uniforms.uFluidDrive      = fluidUniforms.uFluidDrive;
-          shader.uniforms.uFluidSplashTime = fluidUniforms.uFluidSplashTime;
+          shader.uniforms.uFluidTime    = fluidUniforms.uFluidTime;
+          shader.uniforms.uFluidDrive   = fluidUniforms.uFluidDrive;
+          shader.uniforms.uSplashPos    = fluidUniforms.uSplashPos;
+          shader.uniforms.uSplashTime   = fluidUniforms.uSplashTime;
+          shader.uniforms.uSplashEnergy = fluidUniforms.uSplashEnergy;
           shader.vertexShader = shader.vertexShader.replace(
             '#include <common>',
             `#include <common>
              uniform float uFluidTime;
-             uniform vec2  uFluidMouse;
-             uniform float uFluidEnergy;
              uniform float uFluidDrive;
-             uniform float uFluidSplashTime;`,
+             uniform vec2  uSplashPos[${NUM_SOURCES}];
+             uniform float uSplashTime[${NUM_SOURCES}];
+             uniform float uSplashEnergy[${NUM_SOURCES}];`,
           );
           // Warp AFTER begin_vertex has set `transformed` from position.
-          // Two superimposed displacements drive the reflection:
-          //   (1) CLICK WAVEFRONT — travelling ring gated on splash age;
-          //       produces the strong "a stone was dropped" distortion
-          //       right after a click, fading as the wave propagates.
-          //   (2) SUSTAINED RIPPLE — ambient radial sine driven by the
-          //       current cursor position + uFluidEnergy, NOT gated by
-          //       age. This means any hover or lingering energy keeps
-          //       the reflection shimmering continuously, instead of
-          //       going flat once the click wavefront sweeps past.
+          // We sum the displacement contributions from every active
+          // splash source, so concurrent clicks layer visually:
+          //   • Click wavefront — travelling ring gated on per-source
+          //     age; produces the stone-dropped distortion emanating
+          //     from that source's own click location.
+          //   • Sustained ripple — ambient radial sine driven by time
+          //     and the source's energy, so each lingering click keeps
+          //     the reflection shimmering around its centre until its
+          //     energy decays.
           shader.vertexShader = shader.vertexShader.replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
              {
                vec4 wPos = modelMatrix * vec4(transformed, 1.0);
-               float d = distance(wPos.xz, uFluidMouse);
-               vec2 dir = (d > 1e-4)
-                        ? normalize(wPos.xz - uFluidMouse)
-                        : vec2(0.0);
+               vec2 dispXZ = vec2(0.0);
+               for (int i = 0; i < ${NUM_SOURCES}; i++) {
+                 vec2 rel = wPos.xz - uSplashPos[i];
+                 float d = length(rel);
+                 vec2 dir = (d > 1e-4) ? rel / d : vec2(0.0);
+                 float e = uSplashEnergy[i];
 
-               // (1) Click wavefront — hard ring, short-lived.
-               float age = max(uFluidTime - uFluidSplashTime, 0.0);
-               float c1 = 2.4;
-               float k1 = 5.5;
-               float front1 = max(age * c1 - d, 0.0);
-               float arrived1 = step(d, age * c1);
-               float env1 = arrived1
-                          * exp(-d * 0.15)
-                          * exp(-front1 * 0.35);
-               float wRing = sin(d * k1 - age * c1 * k1)
-                           * env1
-                           * uFluidEnergy
-                           * uFluidDrive
-                           * 0.35;
+                 float age = max(uFluidTime - uSplashTime[i], 0.0);
+                 float c1 = 2.4;
+                 float k1 = 5.5;
+                 float front1 = max(age * c1 - d, 0.0);
+                 float arrived1 = step(d, age * c1);
+                 float env1 = arrived1
+                            * exp(-d * 0.15)
+                            * exp(-front1 * 0.35);
+                 float wRing = sin(d * k1 - age * c1 * k1)
+                             * env1
+                             * e
+                             * uFluidDrive
+                             * 0.35;
 
-               // (2) Sustained ripple — no age gate, just time + energy.
-               // Keeps the reflection distorting as long as energy > 0,
-               // whether from a past click, ongoing hover, or ambient
-               // drive-phase floor.
-               float k2 = 6.5;
-               float wSus = sin(d * k2 - uFluidTime * 4.2)
-                          * exp(-d * 0.22)
-                          * uFluidEnergy
-                          * uFluidDrive
-                          * 0.18;
+                 float k2 = 6.5;
+                 float wSus = sin(d * k2 - uFluidTime * 4.2)
+                            * exp(-d * 0.22)
+                            * e
+                            * uFluidDrive
+                            * 0.18;
 
-               float w = wRing + wSus;
-               transformed.x += dir.x * w;
-               transformed.z += dir.y * w;
+                 dispXZ += dir * (wRing + wSus);
+               }
+               transformed.x += dispXZ.x;
+               transformed.z += dispXZ.y;
              }`,
           );
         };
@@ -1723,48 +1685,18 @@ const ShowcaseTank: React.FC<ShowcaseTankProps> = ({ progressRef }) => {
     // every onBeforeCompile-patched mirror-clone material, so a single
     // update here drives the whole liquid effect in lockstep.
     //
-    // Mouse projection: the mousemove listener stores screen-NDC coords
-    // in fluidStateRef. Each frame we unproject those to a world-space
-    // ray and intersect it with the floor plane (y = tankBottomY). The
-    // resulting world (x, z) goes into uFluidMouse so shader distance
-    // calcs match the plane's own geometry units (metres). Without this
-    // step the ripple centre would always fall at uv = (0.5, 0.5) of a
-    // 120×120 plane — effectively miles off-screen.
+    // Per-source energy decay runs every frame so each ripple fades
+    // independently of the others (τ ≈ 3.3 s). Splash positions and
+    // spawn times are set once in onFloorClick and never touched here
+    // — ripples stay anchored at their click points.
     {
-      const f = fluidStateRef.current;
-      // Energy decay — τ ≈ 3.3 s so clicks persist long enough to read
-      // the ring travel outward, and hover energy doesn't bleed off in a
-      // few frames when the cursor stills.
-      f.energy *= Math.exp(-delta * 0.3);
-      // Ambient-hover floor — during the drive phase we hold a small
-      // baseline energy so the cursor halo is always faintly visible
-      // under the pointer, even when the user isn't moving the mouse.
-      // The halo multiplies by uFluidEnergy in the fragment, so a tiny
-      // floor guarantees a subtle "tail" follows the cursor forever.
-      f.energy = Math.max(f.energy, driveT * 0.28);
-
-      // Unproject screen NDC → world space via the scratch vector.
-      const ndcX = f.x * 2 - 1;
-      const ndcY = f.y * 2 - 1;
-      rayV.current.set(ndcX, ndcY, 0.5).unproject(state.camera);
-      rayDir.current
-        .copy(rayV.current)
-        .sub(state.camera.position)
-        .normalize();
-      // Intersect with the horizontal floor plane (y = tankBottomY).
-      const dy = rayDir.current.y;
-      if (Math.abs(dy) > 1e-4) {
-        const tHit = (tankBottomY - state.camera.position.y) / dy;
-        if (tHit > 0 && tHit < 400) {
-          const wx = state.camera.position.x + rayDir.current.x * tHit;
-          const wz = state.camera.position.z + rayDir.current.z * tHit;
-          fluidUniforms.uFluidMouse.value.set(wx, wz);
-        }
+      const energies = fluidUniforms.uSplashEnergy.value;
+      const decay = Math.exp(-delta * 0.3);
+      for (let i = 0; i < NUM_SOURCES; i++) {
+        energies[i] *= decay;
       }
-
-      fluidUniforms.uFluidTime.value   = t;
-      fluidUniforms.uFluidEnergy.value = f.energy;
-      fluidUniforms.uFluidDrive.value  = driveT;
+      fluidUniforms.uFluidTime.value  = t;
+      fluidUniforms.uFluidDrive.value = driveT;
     }
 
     // Cinematic vignette — a camera-attached quad that darkens the
@@ -1860,11 +1792,12 @@ const ShowcaseTank: React.FC<ShowcaseTankProps> = ({ progressRef }) => {
           variance, no "did it render?" ambiguity. */}
       {/* ── LIQUID MIRROR FLOOR ───────────────────────────────────────
           ShaderMaterial with real vertex displacement + fragment
-          caustics. Mouse movement feeds uFluidEnergy, which drives:
-            • Vertex Z-offset (ripple waves radiating from cursor).
-            • Ambient caustic lattice (slow drift).
-            • Cursor-local bright spot (recent-disturbance halo).
-          Plane is subdivided 192×192 so the ripples are smooth. */}
+          caustics. Clicks feed the NUM_SOURCES-slot splash ring buffer,
+          and each slot contributes independently to:
+            • Vertex Z-offset (ripple waves radiating from that click).
+            • Cursor-local bright spot (per-source halo).
+          Ambient breathing drift is unaffected by clicks. Plane is
+          subdivided 192×192 so the ripples are smooth. */}
       <mesh
         ref={mirrorRef}
         rotation={[-Math.PI / 2, 0, 0]}
@@ -1878,89 +1811,87 @@ const ShowcaseTank: React.FC<ShowcaseTankProps> = ({ progressRef }) => {
           transparent
           depthWrite={false}
           uniforms={{
-            uFluidTime:       fluidUniforms.uFluidTime,
-            uFluidMouse:      fluidUniforms.uFluidMouse,
-            uFluidEnergy:     fluidUniforms.uFluidEnergy,
-            uFluidDrive:      fluidUniforms.uFluidDrive,
-            uFluidSplashTime: fluidUniforms.uFluidSplashTime,
+            uFluidTime:    fluidUniforms.uFluidTime,
+            uFluidDrive:   fluidUniforms.uFluidDrive,
+            uSplashPos:    fluidUniforms.uSplashPos,
+            uSplashTime:   fluidUniforms.uSplashTime,
+            uSplashEnergy: fluidUniforms.uSplashEnergy,
           }}
           vertexShader={`
             uniform float uFluidTime;
-            uniform vec2  uFluidMouse;  // world-space (X, Z) from raycast
-            uniform float uFluidEnergy;
             uniform float uFluidDrive;
-            uniform float uFluidSplashTime;
+            uniform vec2  uSplashPos[${NUM_SOURCES}];
+            uniform float uSplashTime[${NUM_SOURCES}];
+            uniform float uSplashEnergy[${NUM_SOURCES}];
             varying vec2  vUv;
             varying float vRipple;
-            varying float vMouseD;
-            varying vec3  vWorld;       // exposed for fragment horizon calc
+            varying vec3  vWorld;
             void main() {
               vUv = uv;
               vec4 worldPos = modelMatrix * vec4( position, 1.0 );
               vWorld = worldPos.xyz;
-              float d = distance( worldPos.xz, uFluidMouse );
-              vMouseD = d;
-              // Age of the current splash in seconds. Only vertices
-              // whose distance d is less than age * c have been reached
-              // by the wavefront — beyond that, env1/env2 collapse to 0.
-              float age = max( uFluidTime - uFluidSplashTime, 0.0 );
 
-              // Granular capillary ripples radiating from the cursor.
-              // High spatial frequencies give many concentric rings;
-              // amplitudes are ~3–4 cm so the rings are clearly visible
-              // from the finale camera while still reading as liquid.
-              float k1  = 5.5;                        // spatial freq (rad/m) — dense rings
-              float c1  = 2.4;                        // wave speed (m/s)
-              float front1 = max( age * c1 - d, 0.0 );
-              float arrived1 = step( d, age * c1 );
-              float env1 = arrived1
-                         * exp( -d * 0.10 )           // very gentle radial falloff
-                         * exp( -front1 * 0.12 );     // long trail so rings persist
-              float wave = sin( d * k1 - age * c1 * k1 )
-                         * env1
-                         * uFluidEnergy
-                         * uFluidDrive
-                         * 0.22;
+              // Sum wave contributions from every splash source. Each
+              // source propagates independently from its own origin
+              // with its own age and energy, so new clicks appear as
+              // fresh rings riding on top of the in-flight ones.
+              float ripple = 0.0;
+              for ( int i = 0; i < ${NUM_SOURCES}; i++ ) {
+                float d = distance( worldPos.xz, uSplashPos[i] );
+                float e = uSplashEnergy[i];
+                float age = max( uFluidTime - uSplashTime[i], 0.0 );
 
-              // Second harmonic — finer ripples, faster wave speed.
-              // Quarter-phase offset breaks up the pure-sine look.
-              float k2 = 9.0;
-              float c2 = 1.6;
-              float front2 = max( age * c2 - d, 0.0 );
-              float arrived2 = step( d, age * c2 );
-              float env2 = arrived2
-                         * exp( -d * 0.15 )
-                         * exp( -front2 * 0.18 );
-              float wave2 = sin( d * k2 - age * c2 * k2 + 1.57 )
-                          * env2
-                          * uFluidEnergy
-                          * uFluidDrive
-                          * 0.12;
+                // Granular capillary ripples radiating from this source.
+                float k1 = 5.5;
+                float c1 = 2.4;
+                float front1 = max( age * c1 - d, 0.0 );
+                float arrived1 = step( d, age * c1 );
+                float env1 = arrived1
+                           * exp( -d * 0.10 )
+                           * exp( -front1 * 0.12 );
+                float wave = sin( d * k1 - age * c1 * k1 )
+                           * env1
+                           * e
+                           * uFluidDrive
+                           * 0.22;
+
+                // Second harmonic — finer, faster, quarter-phase offset.
+                float k2 = 9.0;
+                float c2 = 1.6;
+                float front2 = max( age * c2 - d, 0.0 );
+                float arrived2 = step( d, age * c2 );
+                float env2 = arrived2
+                           * exp( -d * 0.15 )
+                           * exp( -front2 * 0.18 );
+                float wave2 = sin( d * k2 - age * c2 * k2 + 1.57 )
+                            * env2
+                            * e
+                            * uFluidDrive
+                            * 0.12;
+
+                ripple += wave + wave2;
+              }
 
               // Ambient directional breathing — two orthogonal low-freq
-              // sine fields at sub-mm amplitude. Anisotropy (different
-              // wavelengths + phase) breaks the rotational symmetry that
-              // made the previous version read as CG, mimicking a light
-              // breeze over the surface.
+              // sine fields at sub-mm amplitude, independent of clicks.
               float drift =
                   sin( worldPos.x * 0.18 + uFluidTime * 0.22 ) * 0.004
                 + cos( worldPos.z * 0.13 - uFluidTime * 0.17 ) * 0.003;
               drift *= uFluidDrive;
 
               vec3 pos = position;
-              pos.z += wave + wave2 + drift;
-              vRipple = wave + wave2;
+              pos.z += ripple + drift;
+              vRipple = ripple;
               gl_Position = projectionMatrix * modelViewMatrix * vec4( pos, 1.0 );
             }
           `}
           fragmentShader={`
             uniform float uFluidTime;
-            uniform vec2  uFluidMouse;
-            uniform float uFluidEnergy;
             uniform float uFluidDrive;
+            uniform vec2  uSplashPos[${NUM_SOURCES}];
+            uniform float uSplashEnergy[${NUM_SOURCES}];
             varying vec2  vUv;
             varying float vRipple;
-            varying float vMouseD;
             varying vec3  vWorld;
             void main() {
               // CLEAR WATER MODEL ─────────────────────────────────────
@@ -1980,16 +1911,19 @@ const ShowcaseTank: React.FC<ShowcaseTankProps> = ({ progressRef }) => {
               // against the milky base.
               float crest = smoothstep( 0.004, 0.04, abs( vRipple ) );
 
-              // Cursor halo — brighter so the disturbance around the
-              // cursor is unmistakable. Softer falloff so the glow
-              // envelopes the leading rings.
-              float halo = exp( -vMouseD * 0.38 )
-                         * uFluidEnergy
-                         * 0.95;
+              // Click halos — every active splash contributes its own
+              // bright glow centred on its click point. Summed so
+              // multiple recent clicks visibly light the floor.
+              float halo = 0.0;
+              for ( int i = 0; i < ${NUM_SOURCES}; i++ ) {
+                float d = distance( vWorld.xz, uSplashPos[i] );
+                halo += exp( -d * 0.38 )
+                      * uSplashEnergy[i]
+                      * 0.95;
+              }
 
               // Compose: milky water tint + bright crest sheen +
-              // near-white halo. No horizon band — the surface should
-              // read as a continuous white liquid film, not a pool.
+              // near-white halo.
               vec3 col = waterTint
                        + vec3( crest * 1.60 )
                        + vec3( halo * 0.70, halo * 0.72, halo * 0.75 );
