@@ -5,14 +5,18 @@ import dynamic from 'next/dynamic';
 import { useScrollInteractions } from "../hooks/useScrollInteractions";
 import NorthKorea from "./NorthKorea";
 import SinSection from "./SinSection";
+import IntroTransition from "./IntroTransition";
 
 const MySection = dynamic(() => import('./MySection'), { ssr: false });
+const ScrollTankCanvas = dynamic(() => import('./ScrollTankCanvas'), { ssr: false });
+const LuxHUD = dynamic(() => import('./LuxHUD'), { ssr: false });
 
 const ScrollContainer: React.FC = () => {
   const { registerSection, scrollProgress } = useScrollInteractions();
   const heroRef = useRef<HTMLDivElement>(null);
   const sinRef = useRef<HTMLDivElement>(null);
   const myRef = useRef<HTMLDivElement>(null);
+  const luxStageRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (heroRef.current) registerSection("hero", heroRef.current);
@@ -30,7 +34,7 @@ const ScrollContainer: React.FC = () => {
           left: 0,
           width: `${scrollProgress * 100}%`,
           height: "3px",
-          background: "linear-gradient(90deg, #6366f1, #8b5cf6, #06b6d4)",
+          background: "linear-gradient(90deg, #7dd3fc, #f59e0b)",
           zIndex: 1000,
           transition: "width 0.1s ease",
         }}
@@ -51,6 +55,7 @@ const ScrollContainer: React.FC = () => {
       >
         {["Tank", "Analysis", "About"].map((name, index) => {
           const refs = [heroRef, sinRef, myRef];
+          const active = scrollProgress > index * 0.5;
           return (
             <div
               key={name}
@@ -66,25 +71,22 @@ const ScrollContainer: React.FC = () => {
             >
               <div
                 style={{
-                  width: scrollProgress > index * 0.5 ? "40px" : "20px",
-                  height: "3px",
-                  background:
-                    scrollProgress > index * 0.5
-                      ? "#6366f1"
-                      : "rgba(255,255,255,0.5)",
+                  width: active ? "40px" : "20px",
+                  height: "2px",
+                  background: active ? "#0369a1" : "rgba(15, 23, 42, 0.35)",
                   borderRadius: "2px",
                   transition: "all 0.3s ease",
+                  boxShadow: active ? "0 0 12px rgba(3, 105, 161, 0.45)" : "none",
                 }}
               />
               <span
                 style={{
-                  color:
-                    scrollProgress > index * 0.5
-                      ? "#6366f1"
-                      : "rgba(255,255,255,0.7)",
-                  fontSize: "0.8rem",
-                  fontWeight: "600",
-                  opacity: scrollProgress > index * 0.5 ? 1 : 0,
+                  color: active ? "#0369a1" : "rgba(15, 23, 42, 0.65)",
+                  fontSize: "0.7rem",
+                  fontWeight: "500",
+                  letterSpacing: "0.2em",
+                  textTransform: "uppercase",
+                  opacity: active ? 1 : 0,
                   transition: "all 0.3s ease",
                   whiteSpace: "nowrap",
                 }}
@@ -96,20 +98,46 @@ const ScrollContainer: React.FC = () => {
         })}
       </nav>
 
-      {/* Hero Section */}
+      {/* Hero Section — preserved, not themed */}
       <div ref={heroRef} id="hero-section">
         <NorthKorea />
       </div>
 
-      {/* Sin section */}
-      <div ref={sinRef} id="sin-section">
-        <SinSection />
+      {/* Dark → bright dissolve + greeting. Bridges the hero tank-game
+          mood into the bright gallery theme of the lux-stage below. */}
+      <IntroTransition />
+
+      {/* Lux stage — pinned 3D tank + glass sections overlaid on top */}
+      <div
+        ref={luxStageRef}
+        className="lux-stage-bg"
+        style={{ position: 'relative', zIndex: 0 }}
+      >
+        <ScrollTankCanvas stageRef={luxStageRef} />
+
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 2,
+            marginTop: '-100vh',
+            pointerEvents: 'none',
+          }}
+        >
+          <div ref={sinRef} id="sin-section" style={{ pointerEvents: 'none' }}>
+            <SinSection />
+          </div>
+          <div ref={myRef} id="my-section" style={{ pointerEvents: 'none' }}>
+            <MySection />
+          </div>
+        </div>
       </div>
 
-      {/* My Section */}
-      <div ref={myRef} id="my-section">
-        <MySection />
-      </div>
+      {/* Cinema HUD — phase indicator, per-view spec cards w/ parallax,
+          clickable phase segments, corner framing. Position: fixed with
+          opacity gated by lux-stage visibility (avoids the two-sticky-
+          siblings overlap problem). Pointer-events gated so only the
+          phase segments remain interactive. */}
+      <LuxHUD stageRef={luxStageRef} />
     </div>
   );
 };
