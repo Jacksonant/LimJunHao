@@ -44,12 +44,17 @@ const Minimap: React.FC<MinimapProps> = ({
       })
     : [];
   const mapSize = isExpanded ? 200 : 120;
-  const scale = mapSize / (boundaryLimit * 2);
+  // Map world coords onto the inner battlefield square (10px inset) so a
+  // tank in a corner stays fully on the map instead of half off the edge.
+  const INSET = 10;
+  const scale = (mapSize - INSET * 2) / (boundaryLimit * 2);
+  const toMap = (v: number) =>
+    INSET + (Math.max(-boundaryLimit, Math.min(boundaryLimit, v)) + boundaryLimit) * scale;
 
-  const playerX = (playerPosition.x + boundaryLimit) * scale;
-  const playerZ = (playerPosition.z + boundaryLimit) * scale;
-  const enemyX = (enemyPosition.x + boundaryLimit) * scale;
-  const enemyZ = (enemyPosition.z + boundaryLimit) * scale;
+  const playerX = toMap(playerPosition.x);
+  const playerZ = toMap(playerPosition.z);
+  const enemyX = toMap(enemyPosition.x);
+  const enemyZ = toMap(enemyPosition.z);
 
   return (
     <div
@@ -119,7 +124,7 @@ const Minimap: React.FC<MinimapProps> = ({
           borderRadius: '50%',
           transform: 'translate(-50%, -50%)',
           boxShadow: '0 0 4px rgba(0, 0, 0, 0.5)',
-          zIndex: 1
+          zIndex: 3
         }}
       />
       
@@ -129,8 +134,9 @@ const Minimap: React.FC<MinimapProps> = ({
           key={a.id}
           style={{
             position: 'absolute',
-            left: `${(a.x + boundaryLimit) * scale}px`,
-            top: `${(a.z + boundaryLimit) * scale}px`,
+            left: `${toMap(a.x)}px`,
+            top: `${toMap(a.z)}px`,
+            zIndex: 2,
             width: '8px',
             height: '8px',
             backgroundColor: ALLY_COLOR,
@@ -148,6 +154,7 @@ const Minimap: React.FC<MinimapProps> = ({
           position: 'absolute',
           left: `${enemyX}px`,
           top: `${enemyZ}px`,
+          zIndex: 2,
           width: '10px',
           height: '10px',
           backgroundColor: '#ff0000',

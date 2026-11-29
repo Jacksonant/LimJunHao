@@ -1,8 +1,12 @@
 'use client';
 
 /**
- * Anonymous identity for multiplayer. Persisted in localStorage.
- * One UUID per browser — no auth, no login, no PII.
+ * Anonymous identity for multiplayer — no auth, no login, no PII.
+ *
+ * One UUID per browser TAB (sessionStorage), kept across reloads of that
+ * tab. It used to be one per browser (localStorage), which made two tabs
+ * of the same browser the same player: each tab treated the other's tank
+ * as its own and ignored it, so neither saw an ally.
  */
 
 const STORAGE_KEY = 'lj.nk.anonId';
@@ -21,10 +25,17 @@ function uuid(): string {
 
 export function getAnonId(): string {
   if (typeof window === 'undefined') return '';
-  let id = window.localStorage.getItem(STORAGE_KEY);
-  if (!id) {
-    id = uuid();
-    window.localStorage.setItem(STORAGE_KEY, id);
+  try {
+    let id = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!id) {
+      id = uuid();
+      window.sessionStorage.setItem(STORAGE_KEY, id);
+    }
+    return id;
+  } catch {
+    // Storage blocked (privacy mode): keep one id for this page load.
+    const w = window as unknown as { __ljAnonId?: string };
+    w.__ljAnonId ??= uuid();
+    return w.__ljAnonId;
   }
-  return id;
 }
