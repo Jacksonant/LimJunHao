@@ -1,5 +1,15 @@
 'use client';
 
+/**
+ * Minimap — player-centred, north-up.
+ *
+ * You are always the grey dot in the middle; the grid, the arena border
+ * and everyone else move around you (like the minimap in most shooters),
+ * so you can tell where you are and how close the walls are. Anyone
+ * outside the view is pinned to the minimap edge in their direction,
+ * slightly faded. Click to expand (shows more of the arena).
+ */
+
 import React, { useEffect, useState } from 'react';
 import * as THREE from 'three';
 import {
@@ -20,6 +30,16 @@ interface MinimapProps {
 
 const SELF_COLOR = '#9a9a9a';
 const ALLY_COLOR = '#3fa9ff';
+const ENEMY_COLOR = '#ff3b30';
+/** World units from the centre to the minimap edge. */
+const VIEW_HALF = 32;
+const VIEW_HALF_EXPANDED = 56;
+/** World units between grid lines. */
+const GRID_STEP = 10;
+/** Keep pinned dots this many px inside the edge. */
+const EDGE_PAD = 7;
+/** Positions arrive at ~10Hz; glide between them so the map scrolls smoothly. */
+const GLIDE = '100ms linear';
 
 const Minimap: React.FC<MinimapProps> = ({
   playerPosition,
@@ -43,18 +63,60 @@ const Minimap: React.FC<MinimapProps> = ({
         return { id, x: pose.p[0], z: pose.p[2] };
       })
     : [];
-  const mapSize = isExpanded ? 200 : 120;
-  // Map world coords onto the inner battlefield square (10px inset) so a
-  // tank in a corner stays fully on the map instead of half off the edge.
-  const INSET = 10;
-  const scale = (mapSize - INSET * 2) / (boundaryLimit * 2);
-  const toMap = (v: number) =>
-    INSET + (Math.max(-boundaryLimit, Math.min(boundaryLimit, v)) + boundaryLimit) * scale;
 
-  const playerX = toMap(playerPosition.x);
-  const playerZ = toMap(playerPosition.z);
-  const enemyX = toMap(enemyPosition.x);
-  const enemyZ = toMap(enemyPosition.z);
+  const mapSize = isExpanded ? 200 : 120;
+  const half = mapSize / 2;
+  const viewHalf = isExpanded ? VIEW_HALF_EXPANDED : VIEW_HALF;
+  const px = half / viewHalf; // pixels per world unit
+  const cx = playerPosition.x;
+  const cz = playerPosition.z;
+
+  /** World → minimap px, relative to the player at the centre. */
+  const project = (x: number, z: number) => ({
+    left: half + (x - cx) * px,
+    top: half + (z - cz) * px,
+  });
+
+  /** Like project(), but pins off-view points to the edge (same bearing). */
+  const projectPinned = (x: number, z: number) => {
+    const dx = (x - cx) * px;
+    const dz = (z - cz) * px;
+    const limit = half - EDGE_PAD;
+    const m = Math.max(Math.abs(dx), Math.abs(dz));
+    if (m <= limit) return { left: half + dx, top: half + dz, pinned: false };
+    const k = limit / m;
+    return { left: half + dx * k, top: half + dz * k, pinned: true };
+  };
+
+  const arena = project(-boundaryLimit, -boundaryLimit);
+  const arenaSize = boundaryLimit * 2 * px;
+  const gridPx = GRID_STEP * px;
+  // Shift the grid opposite to our movement so it scrolls under us.
+  const gridOffsetX = half - cx * px;
+  const gridOffsetZ = half - cz * px;
+  const enemy = projectPinned(enemyPosition.x, enemyPosition.z);
+
+  const dot = (
+    color: string,
+    size: number,
+    pos: { left: number; top: number; pinned?: boolean },
+    z: number,
+    glow: string,
+  ): React.CSSProperties => ({
+    position: 'absolute',
+    left: `${pos.left}px`,
+    top: `${pos.top}px`,
+    width: `${size}px`,
+    height: `${size}px`,
+    backgroundColor: color,
+    border: '2px solid #ffffff',
+    borderRadius: '50%',
+    transform: 'translate(-50%, -50%)',
+    boxShadow: glow,
+    opacity: pos.pinned ? 0.6 : 1,
+    zIndex: z,
+    transition: `left ${GLIDE}, top ${GLIDE}, opacity 0.2s ease`,
+  });
 
   return (
     <div
@@ -66,12 +128,12 @@ const Minimap: React.FC<MinimapProps> = ({
         flexShrink: 0,
         width: `${mapSize}px`,
         height: `${mapSize}px`,
-        backgroundColor: '#1a1a1a',
+        backgroundColor: '#141414',
         border: '2px solid rgba(255, 255, 255, 0.2)',
         borderRadius: '8px',
         zIndex: inline ? undefined : 1000,
         boxShadow: '0 4px 12px rgba(0, 0, 0, 0.4)',
-        transition: 'all 0.3s ease',
+        transition: 'width 0.3s ease, height 0.3s ease',
         cursor: 'pointer',
         overflow: 'hidden',
         // The parent fullscreen wrapper has pointerEvents:"none" so the
@@ -81,91 +143,50 @@ const Minimap: React.FC<MinimapProps> = ({
       }}
       onClick={() => setIsExpanded(!isExpanded)}
     >
-      {/* Grid Background */}
+      {/* Arena floor + border, moving with the player */}
       <div
         style={{
           position: 'absolute',
-          top: '0',
-          left: '0',
-          width: '100%',
-          height: '100%',
+          left: `${arena.left}px`,
+          top: `${arena.top}px`,
+          width: `${arenaSize}px`,
+          height: `${arenaSize}px`,
+          backgroundColor: 'rgba(74, 93, 58, 0.35)',
+          border: '2px solid rgba(255, 255, 255, 0.45)',
+          boxSizing: 'border-box',
+          transition: `left ${GLIDE}, top ${GLIDE}, width 0.3s ease, height 0.3s ease`,
+        }}
+      />
+
+      {/* Grid, scrolling under the player */}
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
           backgroundImage: `
-            linear-gradient(rgba(255,255,255,0.1) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(255,255,255,0.1) 1px, transparent 1px)
+            linear-gradient(rgba(255,255,255,0.09) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(255,255,255,0.09) 1px, transparent 1px)
           `,
-          backgroundSize: '20px 20px'
+          backgroundSize: `${gridPx}px ${gridPx}px`,
+          backgroundPosition: `${gridOffsetX}px ${gridOffsetZ}px`,
+          transition: `background-position ${GLIDE}`,
         }}
       />
-      
-      {/* Battlefield Area */}
-      <div
-        style={{
-          position: 'absolute',
-          top: '10px',
-          left: '10px',
-          width: `${mapSize - 20}px`,
-          height: `${mapSize - 20}px`,
-          backgroundColor: 'rgba(74, 93, 58, 0.3)',
-          border: '1px solid rgba(74, 93, 58, 0.6)',
-          borderRadius: '4px'
-        }}
-      />
-      
-      {/* Player Tank */}
-      <div
-        style={{
-          position: 'absolute',
-          left: `${playerX}px`,
-          top: `${playerZ}px`,
-          width: '10px',
-          height: '10px',
-          backgroundColor: SELF_COLOR,
-          border: '2px solid #ffffff',
-          borderRadius: '50%',
-          transform: 'translate(-50%, -50%)',
-          boxShadow: '0 0 4px rgba(0, 0, 0, 0.5)',
-          zIndex: 3
-        }}
-      />
-      
+
       {/* Allies (other players) */}
       {allies.map((a) => (
         <div
           key={a.id}
-          style={{
-            position: 'absolute',
-            left: `${toMap(a.x)}px`,
-            top: `${toMap(a.z)}px`,
-            zIndex: 2,
-            width: '8px',
-            height: '8px',
-            backgroundColor: ALLY_COLOR,
-            border: '2px solid #ffffff',
-            borderRadius: '50%',
-            transform: 'translate(-50%, -50%)',
-            boxShadow: '0 0 6px rgba(63, 169, 255, 0.6)',
-          }}
+          style={dot(ALLY_COLOR, 8, projectPinned(a.x, a.z), 2, '0 0 6px rgba(63, 169, 255, 0.6)')}
         />
       ))}
 
-      {/* Enemy Tank */}
-      <div
-        style={{
-          position: 'absolute',
-          left: `${enemyX}px`,
-          top: `${enemyZ}px`,
-          zIndex: 2,
-          width: '10px',
-          height: '10px',
-          backgroundColor: '#ff0000',
-          border: '2px solid #ffffff',
-          borderRadius: '50%',
-          transform: 'translate(-50%, -50%)',
-          boxShadow: '0 0 8px rgba(255, 0, 0, 0.6)',
-          animation: 'minimap-pulse 2s infinite 1s'
-        }}
-      />
-      
+      {/* Enemy / boss */}
+      <div style={dot(ENEMY_COLOR, 10, enemy, 2, '0 0 8px rgba(255, 59, 48, 0.6)')} />
+
+      {/* You — always in the centre */}
+      <div style={dot(SELF_COLOR, 10, { left: half, top: half }, 3, '0 0 4px rgba(0, 0, 0, 0.5)')} />
+
       {/* Expand/Collapse Button */}
       <div
         style={{
@@ -181,12 +202,13 @@ const Minimap: React.FC<MinimapProps> = ({
           justifyContent: 'center',
           fontSize: '10px',
           color: '#ffffff',
-          fontWeight: 'bold'
+          fontWeight: 'bold',
+          zIndex: 4,
         }}
       >
         {isExpanded ? '−' : '+'}
       </div>
-      
+
       {/* Legend */}
       {isExpanded && (
         <div
@@ -198,7 +220,8 @@ const Minimap: React.FC<MinimapProps> = ({
             color: '#ffffff',
             backgroundColor: 'rgba(0, 0, 0, 0.7)',
             padding: '4px',
-            borderRadius: '2px'
+            borderRadius: '2px',
+            zIndex: 4,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', marginBottom: '2px' }}>
@@ -212,13 +235,11 @@ const Minimap: React.FC<MinimapProps> = ({
             </div>
           )}
           <div style={{ display: 'flex', alignItems: 'center' }}>
-            <div style={{ width: '6px', height: '6px', backgroundColor: '#ff0000', borderRadius: '50%', marginRight: '4px' }} />
+            <div style={{ width: '6px', height: '6px', backgroundColor: ENEMY_COLOR, borderRadius: '50%', marginRight: '4px' }} />
             Enemy
           </div>
         </div>
       )}
-      
-
     </div>
   );
 };
