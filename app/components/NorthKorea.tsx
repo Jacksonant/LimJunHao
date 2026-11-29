@@ -630,11 +630,15 @@ const NorthKorea: React.FC = () => {
             setSelfTankId(opts.tankId);
             setLobbyComplete(true);
             void room.join(opts);
+            // DEPLOY already was the click: go straight into the match.
+            // The "Click to start" screen below is only for coming back
+            // after Esc.
+            setIsPlaying(true);
           }}
         />
       )}
 
-      {/* Play button after lobby (online mode only) */}
+      {/* Resume screen after Esc (online mode only) */}
       {multiplayerMode === true && lobbyComplete && !isPlaying && (
         <div
           style={{
@@ -688,7 +692,7 @@ const NorthKorea: React.FC = () => {
               Tank Battle Online
             </h2>
             <p style={{ fontSize: "1.1rem", opacity: 0.9 }}>
-              Click to start
+              Click to resume
             </p>
           </div>
         </div>
