@@ -17,6 +17,8 @@ interface KillFeedProps {
   kills: NetKill[];
   players: NetPlayer[];
   selfAnonId: string;
+  /** anonId → display name (from presence), so the feed shows callsigns. */
+  names?: Record<string, string>;
 }
 
 // Reach into the presence store for name + flag via the passed list.
@@ -30,7 +32,7 @@ function shorten(id: string, max = 8): string {
   return id.length > max ? id.slice(0, max) : id;
 }
 
-const KillFeed: React.FC<KillFeedProps> = ({ kills, players, selfAnonId }) => {
+const KillFeed: React.FC<KillFeedProps> = ({ kills, players, selfAnonId, names }) => {
   if (kills.length === 0) return null;
 
   // Build a local id→label cache from the server roster. The roster only
@@ -40,6 +42,7 @@ const KillFeed: React.FC<KillFeedProps> = ({ kills, players, selfAnonId }) => {
   const label = (id: string) => {
     if (id === "boss") return "BOSS";
     if (id === selfAnonId) return "You";
+    if (names?.[id]) return names[id];
     const p = players.find((x) => x.id === id);
     return p ? shorten(p.id, 6) : shorten(id, 6);
   };
@@ -47,15 +50,15 @@ const KillFeed: React.FC<KillFeedProps> = ({ kills, players, selfAnonId }) => {
   return (
     <div
       style={{
+        // Top-right, under the exit button — where most shooters put it.
         position: 'absolute',
-        top: '70px',
-        left: '50%',
-        transform: 'translateX(-50%)',
+        top: '56px',
+        right: '16px',
         zIndex: 23,
         display: 'flex',
         flexDirection: 'column',
-        gap: '0.3rem',
-        alignItems: 'center',
+        gap: '4px',
+        alignItems: 'flex-end',
         pointerEvents: 'none',
       }}
     >
@@ -70,16 +73,14 @@ const KillFeed: React.FC<KillFeedProps> = ({ kills, players, selfAnonId }) => {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '0.5rem',
-              padding: '0.35rem 0.75rem',
-              borderRadius: '6px',
+              gap: '0.4rem',
+              padding: '3px 8px',
+              borderRadius: '4px',
               background: isBossKill
-                ? 'rgba(120,0,0,0.75)'
-                : 'rgba(0,0,0,0.7)',
-              border: '1px solid rgba(255,255,255,0.15)',
-              backdropFilter: 'blur(4px)',
+                ? 'rgba(90,0,0,0.55)'
+                : 'rgba(0,0,0,0.45)',
               color: 'white',
-              fontSize: '0.78rem',
+              fontSize: '12px',
               fontWeight: 600,
               whiteSpace: 'nowrap',
             }}

@@ -4,6 +4,7 @@ import { useFrame, useLoader } from "@react-three/fiber";
 import { gsap } from "gsap";
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import Wreckage from "./Wreckage";
 
 interface PlayerTankProps {
   isActive: boolean;
@@ -730,6 +731,8 @@ const PlayerTank = React.forwardRef<THREE.Group, PlayerTankProps>(
             </React.Fragment>
           ))}
         </mesh>
+        {/* Smoke + embers while destroyed (until respawn) */}
+        {isDestroyed && <Wreckage />}
       </group>
     );
   }

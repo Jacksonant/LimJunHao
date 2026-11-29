@@ -1,10 +1,10 @@
 'use client';
 
 /**
- * VoicePanel — bottom-right voice chat overlay.
+ * VoicePanel — push-to-talk on V (hold to transmit, release to mute).
  *
- * Push-to-talk on V (default). Hold V to transmit, release to mute.
- * Shows mic state, granted/denied, error, and the count of connected peers.
+ * Draws only a small "Mic on" / "Mic blocked" pill, and only while that's
+ * true, so voice never clutters the screen.
  */
 
 import React, { useEffect } from 'react';
@@ -12,8 +12,7 @@ import type { VoiceState } from '../../lib/multiplayer/useVoice';
 
 interface VoicePanelProps {
   voice: VoiceState;
-  /** Height offset from the bottom — should match the control guide's
-   *  total height so the voice panel sits directly above it. */
+  /** Distance from the bottom edge (sits just above the key hints). */
   bottomOffset?: number;
 }
 
@@ -43,103 +42,39 @@ const VoicePanel: React.FC<VoicePanelProps> = ({ voice, bottomOffset = 50 }) => 
     };
   }, [voice]);
 
-  const status = voice.micError
-    ? 'denied'
-    : voice.micOn
-      ? 'transmitting'
-      : voice.micGranted
-        ? 'ready'
-        : 'idle';
-
-  const statusColor =
-    status === 'transmitting' ? '#5fff5f'
-      : status === 'denied' ? '#ff6666'
-        : status === 'ready' ? '#bfe0ff'
-          : '#888';
+  // Push-to-talk stays on V. Nothing is drawn unless the mic is live or
+  // blocked — an always-on voice panel just covers the battlefield.
+  if (!voice.micOn && !voice.micError) return null;
 
   return (
     <div
       style={{
         position: 'absolute',
         bottom: `${bottomOffset}px`,
-        right: '16px',
-        zIndex: 20,
-        background: 'rgba(0,0,0,0.65)',
-        border: `1px solid ${voice.micOn ? 'rgba(95,255,95,0.55)' : 'rgba(255,255,255,0.15)'}`,
-        borderRadius: '8px',
-        padding: '0.55rem 0.75rem',
-        color: 'white',
-        fontSize: '0.78rem',
-        backdropFilter: 'blur(4px)',
-        minWidth: '170px',
+        left: '16px',
+        zIndex: 22,
+        display: 'flex',
+        alignItems: 'center',
+        gap: '6px',
+        padding: '4px 10px',
+        borderRadius: '999px',
+        background: 'rgba(0,0,0,0.55)',
+        color: voice.micError ? '#ffb4b4' : '#7ee08a',
+        fontSize: '12px',
+        fontWeight: 600,
+        pointerEvents: 'none',
       }}
     >
-      <div
+      <span
         style={{
-          fontSize: '0.68rem',
-          fontWeight: 700,
-          letterSpacing: '0.08em',
-          opacity: 0.75,
-          textTransform: 'uppercase',
-          marginBottom: '0.3rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.4rem',
+          width: 7,
+          height: 7,
+          borderRadius: '50%',
+          background: voice.micError ? '#ff6b6b' : '#7ee08a',
+          boxShadow: voice.micError ? 'none' : '0 0 6px #7ee08a',
         }}
-      >
-        🎤 Voice
-        <span style={{ opacity: 0.55, fontWeight: 400 }}>(hold V)</span>
-        <span
-          style={{
-            marginLeft: 'auto',
-            display: 'inline-block',
-            width: 8,
-            height: 8,
-            borderRadius: '50%',
-            background: statusColor,
-            boxShadow: voice.micOn ? '0 0 8px #5fff5f' : 'none',
-          }}
-        />
-      </div>
-
-      <div style={{ fontSize: '0.7rem', opacity: 0.85 }}>
-        {voice.micError ? (
-          <span style={{ color: '#ffb4b4' }}>Mic blocked</span>
-        ) : (
-          <>
-            {voice.connectedPeers.length} peer{voice.connectedPeers.length === 1 ? '' : 's'}
-            {voice.micOn && (
-              <span style={{ color: '#5fff5f', fontWeight: 700, marginLeft: '0.5rem' }}>
-                LIVE
-              </span>
-            )}
-          </>
-        )}
-      </div>
-
-      <button
-        type="button"
-        onMouseDown={() => voice.setMicOn(true)}
-        onMouseUp={() => voice.setMicOn(false)}
-        onMouseLeave={() => voice.setMicOn(false)}
-        onTouchStart={(e) => { e.preventDefault(); voice.setMicOn(true); }}
-        onTouchEnd={(e) => { e.preventDefault(); voice.setMicOn(false); }}
-        style={{
-          marginTop: '0.45rem',
-          width: '100%',
-          padding: '0.4rem',
-          borderRadius: '6px',
-          border: 'none',
-          background: voice.micOn ? '#3aff7a' : 'rgba(255,255,255,0.1)',
-          color: voice.micOn ? '#0a3a18' : 'white',
-          fontWeight: 700,
-          fontSize: '0.72rem',
-          cursor: 'pointer',
-          userSelect: 'none',
-        }}
-      >
-        {voice.micOn ? 'TRANSMITTING' : 'PUSH TO TALK'}
-      </button>
+      />
+      {voice.micError ? 'Mic blocked' : 'Mic on'}
     </div>
   );
 };

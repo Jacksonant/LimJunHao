@@ -19,6 +19,13 @@ import React, { forwardRef, useEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { NetBoss } from '../../lib/multiplayer/types';
+import {
+  createRemoteTankBuffer,
+  pushRemoteSnapshot,
+  sampleRemoteTank,
+  type RemoteTankBuffer,
+} from '../../lib/multiplayer/useStateChannel';
+import { traceRemote } from '../../lib/multiplayer/netDebug';
 
 interface BossTankProps {
   boss: NetBoss | null;
@@ -26,51 +33,36 @@ interface BossTankProps {
 
 const BOSS_SCALE = 2.0;
 const DEFAULT_POSITION: [number, number, number] = [25, -0.05, 0];
-// Render this many ms behind the latest broadcast so we always have a
-// `prev → curr` segment to interpolate within. Matches the boss broadcast
-// interval (200ms = 5Hz), so the boss visual lags reality by one tick but
-// is always smooth between ticks.
-const BOSS_RENDER_DELAY_MS = 200;
-
-interface BossSnapshot {
-  p: [number, number, number];
-  r: number;
-  ts: number; // unix ms when this snapshot was received
-}
-
-/** Wrap-aware angular lerp — picks the shortest arc between two angles. */
-function lerpAngle(a: number, b: number, t: number): number {
-  const TWO_PI = Math.PI * 2;
-  let diff = ((b - a) % TWO_PI + TWO_PI) % TWO_PI;
-  if (diff > Math.PI) diff -= TWO_PI;
-  return a + diff * t;
-}
 
 const BossTank = forwardRef<THREE.Group, BossTankProps>(({ boss }, ref) => {
   const internalRef = useRef<THREE.Group>(null);
   React.useImperativeHandle(ref, () => internalRef.current as THREE.Group);
 
-  // Snapshot buffer: prev = old broadcast, curr = newest. The render
-  // function lerps between them based on the elapsed render time so the
-  // boss visual is always smooth even though broadcasts arrive at 5Hz.
-  const bufferRef = useRef<{ prev: BossSnapshot; curr: BossSnapshot } | null>(null);
+  // Same smoothing as remote player tanks: snapshots on the backend's
+  // timeline (`st`), adaptive render delay, short extrapolation and
+  // blended corrections. See sampleRemoteTank in useStateChannel.
+  const bufferRef = useRef<RemoteTankBuffer | null>(null);
 
-  // Slide the buffer window every time the boss prop changes (5Hz). This
-  // is the only React work BossTank does for motion — render uses refs.
   useEffect(() => {
     if (!boss) return;
     const now = Date.now();
-    const incoming: BossSnapshot = {
-      p: [boss.p[0], boss.p[1], boss.p[2]],
+    const prev = bufferRef.current?.curr;
+    const moving =
+      !!prev &&
+      (prev.p[0] !== boss.p[0] || prev.p[2] !== boss.p[2] || prev.r !== boss.r);
+    const state = {
+      t: 'tank' as const,
+      id: 'boss',
+      tankId: 'dprk' as const,
+      p: [boss.p[0], boss.p[1], boss.p[2]] as [number, number, number],
       r: boss.r,
+      tr: boss.r,
+      hp: boss.hp,
+      moving,
       ts: now,
     };
-    const buf = bufferRef.current;
-    if (!buf) {
-      bufferRef.current = { prev: incoming, curr: incoming };
-    } else {
-      bufferRef.current = { prev: buf.curr, curr: incoming };
-    }
+    if (!bufferRef.current) bufferRef.current = createRemoteTankBuffer(state);
+    pushRemoteSnapshot(bufferRef.current, state, boss.st, now);
   }, [boss]);
 
   useFrame(() => {
@@ -84,14 +76,10 @@ const BossTank = forwardRef<THREE.Group, BossTankProps>(({ boss }, ref) => {
       g.rotation.y = 0;
       return;
     }
-    const renderTime = Date.now() - BOSS_RENDER_DELAY_MS;
-    const span = Math.max(1, buf.curr.ts - buf.prev.ts);
-    const t = Math.max(0, Math.min(1, (renderTime - buf.prev.ts) / span));
-    const px = buf.prev.p[0] + (buf.curr.p[0] - buf.prev.p[0]) * t;
-    const py = buf.prev.p[1] + (buf.curr.p[1] - buf.prev.p[1]) * t;
-    const pz = buf.prev.p[2] + (buf.curr.p[2] - buf.prev.p[2]) * t;
-    g.position.set(px, py, pz);
-    g.rotation.y = lerpAngle(buf.prev.r, buf.curr.r, t);
+    const pose = sampleRemoteTank(buf, Date.now());
+    g.position.set(pose.p[0], pose.p[1], pose.p[2]);
+    g.rotation.y = pose.r;
+    traceRemote('boss', pose.p[0], pose.p[2]);
   });
 
   const alive = boss ? boss.hp > 0 : true;

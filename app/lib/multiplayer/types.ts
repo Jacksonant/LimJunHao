@@ -19,6 +19,12 @@ export interface NetTankUpdate {
   tr: number; // turret rotation (y), relative to hull
   hp: number;
   moving: boolean;
+  /**
+   * Sender wall-clock time (Date.now()) when this state was sampled.
+   * Lets receivers place snapshots on the sender's timeline instead of
+   * their (jittery) arrival time. Optional for older clients.
+   */
+  st?: number;
 }
 
 /** Projectile spawn announcement. Receivers simulate its flight locally. */
@@ -28,6 +34,8 @@ export interface NetProjectile {
   kind: ProjectileKind;
   p: [number, number, number];
   v: [number, number, number];
+  /** Unique shot id; shots go over two transports and are de-duplicated. */
+  sid?: string;
 }
 
 /** Damage event. Attacker broadcasts; victim trusts and applies. */
@@ -89,6 +97,8 @@ export interface NetBoss {
   players?: NetPlayer[];
   /** Kill events since the last broadcast. Transient — not retained. */
   kills?: NetKill[];
+  /** Backend send time (unix ms); see NetTankUpdate.st. */
+  st?: number;
 }
 
 export interface NetMatchEnd {

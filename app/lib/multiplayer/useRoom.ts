@@ -184,7 +184,7 @@ export function useRoom() {
       };
       selfRef.current = self;
 
-      channel.on('presence', { event: 'sync' }, () => {
+      const presentPlayers = (): PresenceTank[] => {
         const state = channel.presenceState<PresenceTank>();
         const flat: PresenceTank[] = [];
         for (const key of Object.keys(state)) {
@@ -193,7 +193,11 @@ export function useRoom() {
           }
         }
         flat.sort((a, b) => a.joinedAt - b.joinedAt);
-        setState((s) => ({ ...s, players: flat }));
+        return flat;
+      };
+
+      channel.on('presence', { event: 'sync' }, () => {
+        setState((s) => ({ ...s, players: presentPlayers() }));
       });
 
       await new Promise<void>((resolve, reject) => {
@@ -211,11 +215,16 @@ export function useRoom() {
         });
       });
 
+      // Use who is actually present. Resetting to [self] here wiped out
+      // players from a presence sync that landed before this line, so a
+      // teammate could be missing from the squad list (and show as a hex id
+      // on the scoreboard) until someone else joined or left.
+      const present = presentPlayers();
       setState({
         roomId,
         status: 'joined',
         error: null,
-        players: [self],
+        players: present.some((p) => p.anonId === anonId) ? present : [...present, self],
         self,
       });
     } catch (e) {
@@ -239,6 +248,69 @@ export function useRoom() {
     };
     // leave is captured via refs, so no deps needed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Closing the tab never unmounts React, so leave() above doesn't run and
+  // the game_players row used to linger forever ("ghost" players filling
+  // rooms). A keepalive request survives the page going away.
+  useEffect(() => {
+    const onPageHide = () => {
+      const rowId = playerRowIdRef.current;
+      const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!rowId || !url || !key) return;
+      try {
+        void fetch(`${url}/rest/v1/game_players?id=eq.${encodeURIComponent(rowId)}`, {
+          method: 'DELETE',
+          keepalive: true,
+          headers: { apikey: key, Authorization: `Bearer ${key}` },
+        });
+      } catch {
+        /* best effort; the backend ghost sweep is the fallback */
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, []);
+
+  // If the backend swept us as a ghost (e.g. the tab sat in the background
+  // long enough for timers to be throttled), put our row back when the
+  // player returns so we keep our seat in this room.
+  useEffect(() => {
+    const restoreRow = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const rowId = playerRowIdRef.current;
+      const roomId = roomIdRef.current;
+      const self = selfRef.current;
+      if (!rowId || !roomId || !self) return;
+      const supabase = getSupabase();
+      const { data, error } = await supabase
+        .from('game_players')
+        .select('id')
+        .eq('id', rowId)
+        .maybeSingle();
+      if (error || data) return;
+      const { data: row } = await supabase
+        .from('game_players')
+        .insert({
+          room_id: roomId,
+          anon_id: self.anonId,
+          name: self.name,
+          country: self.country,
+          tank_model: self.tankId,
+          control_scheme: self.controlScheme,
+        })
+        .select('id')
+        .single();
+      if (row?.id) playerRowIdRef.current = row.id;
+    };
+    const onVisible = () => void restoreRow();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
   }, []);
 
   return { ...state, join, leave };

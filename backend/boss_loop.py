@@ -68,6 +68,12 @@ PLAYER_RESPAWN_SEC = 5.0
 # them as absent for boss-AI targeting. Clients broadcast at 10Hz so 3s
 # is generous (handles ~30 dropped frames in a row).
 PLAYER_STALE_SEC = 3.0
+# A player row we haven't heard from (heartbeat or tank broadcast) for this
+# long is a ghost: the tab closed without its leave() running. We delete
+# the game_players row so it stops counting toward ROOM_PLAYER_CAP and
+# matchmaking stops treating the room as full. Clients heartbeat every
+# 1s while playing and every 10s while idle in the lobby.
+GHOST_AFTER_SEC = 90.0
 
 # Pickups
 PICKUP_SPAWN_INTERVAL_SEC = 15.0
@@ -132,6 +138,9 @@ class Player:
     last_x: float = 0.0
     last_z: float = 0.0
     last_heartbeat_at: float = 0.0
+    # Any sign of life (idle or playing). Starts at creation so rows we
+    # inherit at startup get a full GHOST_AFTER_SEC grace period.
+    last_seen_at: float = field(default_factory=time.time)
 
     def to_wire(self) -> dict:
         return {
@@ -300,6 +309,7 @@ class BossLoop:
                     # broadcast — even a delta with no `p` proves the
                     # client is still alive and shouldn't go stale.
                     p.last_heartbeat_at = time.time()
+                    p.last_seen_at = p.last_heartbeat_at
                 except Exception:
                     logger.exception("on_tank handler crashed")
 
@@ -779,6 +789,8 @@ class BossLoop:
 
                 room.last_seen_players_at = now
 
+            await self._purge_ghost_players(headers, now)
+
             # Drop knowledge of rooms no longer in DB. Also tear down their
             # realtime subscriptions so the websocket isn't carrying dead
             # channels forever.
@@ -789,6 +801,40 @@ class BossLoop:
 
         except Exception:
             logger.exception("Failed to refresh active rooms")
+
+    async def _purge_ghost_players(self, headers: Dict[str, str], now: float) -> None:
+        """Delete game_players rows for players silent > GHOST_AFTER_SEC."""
+        if self._http is None:
+            return
+        for room in list(self._rooms.values()):
+            ghosts = [
+                anon_id
+                for anon_id, p in room.players.items()
+                if now - p.last_seen_at > GHOST_AFTER_SEC
+            ]
+            if not ghosts:
+                continue
+            try:
+                resp = await self._http.delete(
+                    f"{self.supabase_url}/rest/v1/game_players",
+                    params={
+                        "room_id": f"eq.{room.id}",
+                        "anon_id": f"in.({','.join(ghosts)})",
+                    },
+                    headers=headers,
+                )
+                if resp.status_code >= 300:
+                    logger.warning(
+                        "Ghost purge failed for room %s: HTTP %s %s",
+                        room.id, resp.status_code, resp.text[:200],
+                    )
+                    continue
+            except Exception:
+                logger.exception("Ghost purge request failed for room %s", room.id)
+                continue
+            for anon_id in ghosts:
+                room.players.pop(anon_id, None)
+            logger.info("Purged %d ghost player(s) from room %s", len(ghosts), room.id)
 
     def _build_boss_broadcast(self, room: Room) -> Optional[dict]:
         """Build the next boss broadcast for a room, or return None if it
@@ -827,6 +873,10 @@ class BossLoop:
 
         room.last_broadcast_hash = digest
         room.last_broadcast_sent_at = now
+        # Send time (unix ms) so clients can place the boss on our timeline
+        # instead of its jittery arrival time. Added after hashing so it
+        # doesn't defeat the unchanged-payload skip above.
+        payload["st"] = int(now * 1000)
         return {
             "topic": f"room:{room.id}:state",
             "event": "boss",
@@ -972,9 +1022,13 @@ class BossLoop:
             "killed": killed,
         }
 
-    def player_heartbeat(self, room_id: str, anon_id: str, x: float, z: float) -> dict:
+    def player_heartbeat(
+        self, room_id: str, anon_id: str, x: float, z: float, idle: bool = False
+    ) -> dict:
         """Cache the player's latest world position + timestamp so the boss
-        AI can target them. Called 1Hz from each playing client."""
+        AI can target them. Called 1Hz from each playing client, and every
+        10s with idle=True from clients still sitting in the lobby (that
+        only proves they're alive; it doesn't make them a target)."""
         room = self._rooms.get(room_id)
         if not room:
             return {"ok": False, "error": "unknown_room"}
@@ -982,9 +1036,12 @@ class BossLoop:
         if not p:
             p = Player(anon_id=anon_id)
             room.players[anon_id] = p
-        p.last_x = float(x)
-        p.last_z = float(z)
-        p.last_heartbeat_at = time.time()
+        now = time.time()
+        p.last_seen_at = now
+        if not idle:
+            p.last_x = float(x)
+            p.last_z = float(z)
+            p.last_heartbeat_at = now
         return {"ok": True, "hp": p.hp, "alive": p.alive}
 
     def status(self) -> dict:

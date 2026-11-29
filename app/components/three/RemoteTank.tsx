@@ -5,8 +5,8 @@
  *
  * Uses the same detailed T-34 geometry as PlayerTank so every player looks
  * the same across all clients. Hull/turret/armor tint is swapped per-country.
- * Position/rotation are interpolated from the last two snapshots with a fixed
- * 100ms render delay.
+ * Position/rotation come from sampleRemoteTank (snapshot buffer on the
+ * sender's timeline, adaptive delay, short extrapolation, smoothed fixes).
  *
  * Render strategy:
  * - Outer <group> matches PlayerTank's `scale={[0.8,0.8,0.8]}` exactly.
@@ -24,16 +24,22 @@ import React, { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
-  interpolateBuffer,
   isMuzzleFlashing,
+  sampleRemoteTank,
   type RemoteTankBuffer,
 } from '../../lib/multiplayer/useStateChannel';
+import type { TankId } from '../../lib/multiplayer/types';
 import { getTank } from '../../lib/multiplayer/tankCatalog';
-
-const RENDER_DELAY_MS = 100;
+import { traceRemote } from '../../lib/multiplayer/netDebug';
+import Wreckage from './Wreckage';
 
 interface RemoteTankProps {
+  /** Live, mutated-in-place buffer from useStateChannel. */
   buffer: RemoteTankBuffer;
+  /** Passed separately so a tank swap re-renders (the buffer ref is stable). */
+  tankId: TankId;
+  /** Server says this player is dead: draw a charred, smoking wreck. */
+  dead?: boolean;
 }
 
 function darken(hex: string, factor: number): string {
@@ -42,34 +48,44 @@ function darken(hex: string, factor: number): string {
   return '#' + col.getHexString();
 }
 
-const RemoteTank: React.FC<RemoteTankProps> = ({ buffer }) => {
+const RemoteTank: React.FC<RemoteTankProps> = ({ buffer, tankId, dead = false }) => {
   const groupRef = useRef<THREE.Group>(null);
   const shellFlashRef = useRef<THREE.Group>(null);
   const bulletFlashRef = useRef<THREE.Group>(null);
 
-  const tankEntry = useMemo(() => getTank(buffer.curr.tankId), [buffer.curr.tankId]);
+  const tankEntry = useMemo(() => getTank(tankId), [tankId]);
 
   // ALL countries use the in-code DPRK T-34 mesh, tinted by the catalog
   // color. The GLB branch was removed because Quaternius models have
   // inconsistent native scale/pivot/forward-axis and came out huge and
   // misaligned. Country variety = hull tint only for now.
   const { hullColor, darkAccent, darkerAccent, emissive } = useMemo(() => {
+    if (dead) {
+      // Burnt-out wreck: charred, no team tint, no glow.
+      return {
+        hullColor: '#1d1b19',
+        darkAccent: '#121110',
+        darkerAccent: '#0b0a09',
+        emissive: '#000000',
+      };
+    }
     return {
       hullColor: tankEntry.tint,
       darkAccent: darken(tankEntry.tint, 0.65),
       darkerAccent: darken(tankEntry.tint, 0.45),
       emissive: darken(tankEntry.tint, 0.35),
     };
-  }, [tankEntry.tint]);
+  }, [tankEntry.tint, dead]);
 
   useFrame(() => {
     const group = groupRef.current;
     if (!group) return;
     const now = Date.now();
-    const renderTime = now - RENDER_DELAY_MS;
-    const snap = interpolateBuffer(buffer, renderTime);
-    group.position.set(snap.p[0], snap.p[1], snap.p[2]);
-    group.rotation.y = snap.r;
+    const snap = sampleRemoteTank(buffer, now);
+    // A wreck sits a little low and slumped to one side.
+    group.position.set(snap.p[0], snap.p[1] - (dead ? 0.15 : 0), snap.p[2]);
+    group.rotation.set(dead ? 0.05 : 0, snap.r, dead ? -0.06 : 0);
+    traceRemote(buffer.curr.id, snap.p[0], snap.p[2]);
 
     // Muzzle flashes via .visible mutation (no React re-render).
     if (shellFlashRef.current) {
@@ -91,7 +107,7 @@ const RemoteTank: React.FC<RemoteTankProps> = ({ buffer }) => {
           roughness={0.8}
           metalness={0.2}
           emissive={emissive}
-          emissiveIntensity={0.4}
+          emissiveIntensity={dead ? 0 : 0.4}
         />
       </mesh>
 
@@ -127,7 +143,7 @@ const RemoteTank: React.FC<RemoteTankProps> = ({ buffer }) => {
         {/* 76mm Gun */}
         <mesh position={[2.8, 0.9, 0]} rotation={[0, 0, Math.PI / 2]}>
           <cylinderGeometry args={[0.06, 0.06, 4.5, 8]} />
-          <meshStandardMaterial color="#2a2a2a" roughness={0.3} metalness={0.8} />
+          <meshStandardMaterial color={dead ? '#0e0e0e' : '#2a2a2a'} roughness={0.3} metalness={0.8} />
         </mesh>
 
         {/* Shell muzzle flash (.visible toggled in useFrame) */}
@@ -172,6 +188,7 @@ const RemoteTank: React.FC<RemoteTankProps> = ({ buffer }) => {
         <boxGeometry args={[4.5, 0.5, 0.5]} />
         <meshStandardMaterial color="#0a0a0a" roughness={1} />
       </mesh>
+      {dead && <Wreckage />}
     </group>
   );
 };

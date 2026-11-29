@@ -8,6 +8,7 @@ import NorthKoreaModel from "./three/NorthKoreaModel";
 import Minimap from "./three/Minimap";
 import LobbyOverlay from "./multiplayer/LobbyOverlay";
 import PlayerHUD from "./multiplayer/PlayerHUD";
+import SquadList from "./multiplayer/SquadList";
 import ChatPanel from "./multiplayer/ChatPanel";
 import VoicePanel from "./multiplayer/VoicePanel";
 import KillFeed from "./multiplayer/KillFeed";
@@ -20,6 +21,10 @@ import { useVoice } from "../lib/multiplayer/useVoice";
 import { getAnonId } from "../lib/anonId";
 import type { NetKill, NetProjectile, TankId } from "../lib/multiplayer/types";
 import * as THREE from "three";
+
+// Online mode is still "Coming Soon" on the public site. Set
+// NEXT_PUBLIC_ENABLE_ONLINE=1 (e.g. in .env.local) to enable the button.
+const ONLINE_ENABLED = process.env.NEXT_PUBLIC_ENABLE_ONLINE === "1";
 
 interface WindowWithWebkitAudioContext extends Window {
   webkitAudioContext?: typeof AudioContext;
@@ -44,7 +49,11 @@ const NorthKorea: React.FC = () => {
   const [showCountdown, setShowCountdown] = useState(false);
   const [countdownValue, setCountdownValue] = useState(4);
   const lastCountdownValue = useRef(5);
-  const [showControls, setShowControls] = useState(true);
+  // Full controls card, toggled with H (hidden by default: a permanent
+  // controls panel just covers the battlefield).
+  const [showControls, setShowControls] = useState(false);
+  // Squad scoreboard, shown while Tab is held.
+  const [showSquadBoard, setShowSquadBoard] = useState(false);
 
   // Multiplayer (Phase 2): LobbyOverlay → presence channel → state channel.
   // The local AI EnemyTank is replaced by a server-authoritative boss whose
@@ -101,6 +110,11 @@ const NorthKorea: React.FC = () => {
   const [recentKills, setRecentKills] = useState<NetKill[]>([]);
   const handleKills = (kills: NetKill[]) => {
     setRecentKills((prev) => [...prev, ...kills].slice(-8));
+    // Every tank death gets the explosion sound: full volume when it's
+    // you, a bit quieter for a teammate.
+    for (const k of kills) {
+      playExplosionSound(k.victim === anonId ? 1 : 0.6);
+    }
   };
   useEffect(() => {
     if (recentKills.length === 0) return;
@@ -221,8 +235,10 @@ const NorthKorea: React.FC = () => {
   // well within free-tier limits even at 200 players.
   const playerPositionRef = useRef(playerPosition);
   playerPositionRef.current = playerPosition;
+  // Also runs (every 10s, idle) while joined but not yet playing, so the
+  // backend's ghost sweep knows this seat is still occupied.
   useEffect(() => {
-    if (!multiplayerMode || !isPlaying || !anonId || !room.roomId) return;
+    if (!multiplayerMode || !anonId || !room.roomId) return;
     const tick = () => {
       const pos = playerPositionRef.current;
       void fetch("/api/player/heartbeat", {
@@ -233,13 +249,14 @@ const NorthKorea: React.FC = () => {
           anon_id: anonId,
           x: pos.x,
           z: pos.z,
+          idle: !isPlaying,
         }),
       }).catch(() => undefined);
     };
     tick();
-    const interval = setInterval(tick, 1000);
+    const interval = setInterval(tick, isPlaying ? 1000 : 10_000);
     return () => clearInterval(interval);
-  }, [isPlaying, anonId, room.roomId]);
+  }, [multiplayerMode, isPlaying, anonId, room.roomId]);
 
   // Server-warm ping: Render Free sleeps the backend after 15 min of
   // idle. While someone is actively playing we ping /api/boss/health
@@ -289,21 +306,63 @@ const NorthKorea: React.FC = () => {
     audio.play();
   };
 
-  const playCrashSound = () => {
-    const audio = new Audio("/assets/audio/crash.wav");
-    audio.volume = 0.5;
-    audio.play();
+  // Sound effects are loaded once and reused. Collision and turning code
+  // call these on EVERY frame while it's happening (60-120x/s), and the old
+  // `new Audio(...)` per call created and decoded hundreds of players per
+  // second — that was the stutter when tanks collided or turned.
+  const soundsRef = useRef<Record<string, HTMLAudioElement>>({});
+  const lastCrashAtRef = useRef(0);
+  const getSound = (src: string, volume: number) => {
+    let audio = soundsRef.current[src];
+    if (!audio) {
+      audio = new Audio(src);
+      audio.preload = "auto";
+      audio.volume = volume;
+      soundsRef.current[src] = audio;
+    }
+    return audio;
+  };
+  const restart = (audio: HTMLAudioElement) => {
+    try {
+      audio.currentTime = 0;
+      void audio.play().catch(() => undefined);
+    } catch {
+      /* autoplay blocked or not loaded yet — skip this one */
+    }
   };
 
-  const playExplosionSound = () => {
-    const audio = new Audio("/assets/audio/explosion.wav");
-    audio.play();
+  const playCrashSound = () => {
+    const now = performance.now();
+    if (now - lastCrashAtRef.current < 600) return;
+    lastCrashAtRef.current = now;
+    restart(getSound("/assets/audio/crash.wav", 0.5));
   };
+
+  const playExplosionSound = (volume = 1) => {
+    // Explosions can overlap; reuse the loaded clip, copy it if it's busy.
+    const base = getSound("/assets/audio/explosion.wav", 1);
+    const audio = base.paused || base.ended ? base : (base.cloneNode(true) as HTMLAudioElement);
+    audio.volume = volume;
+    restart(audio);
+  };
+
+  // Boss death: a double explosion when its HP first hits 0.
+  const bossAliveRef = useRef(true);
+  const bossHp = stateChannel.boss?.hp;
+  useEffect(() => {
+    if (bossHp === undefined) return;
+    const alive = bossHp > 0;
+    if (bossAliveRef.current && !alive) {
+      playExplosionSound(1);
+      setTimeout(() => playExplosionSound(0.8), 350);
+    }
+    bossAliveRef.current = alive;
+  }, [bossHp]); // only re-run when the boss HP changes
 
   const playSkidSound = () => {
-    const audio = new Audio("/assets/audio/skid.wav");
-    audio.volume = 0.5;
-    audio.play();
+    const audio = getSound("/assets/audio/skid.wav", 0.5);
+    if (!audio.paused && !audio.ended) return; // let the current skid finish
+    restart(audio);
   };
 
   // Plays the preloaded item-pickup.mp3 from the start. Reset currentTime
@@ -401,6 +460,46 @@ const NorthKorea: React.FC = () => {
     };
   }, [scrollAttempts, isPlaying]);
 
+  // HUD keys: hold Tab for the squad scoreboard, H toggles the controls card.
+  useEffect(() => {
+    if (!isPlaying) return;
+    const typing = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA");
+    };
+    const onDown = (e: KeyboardEvent) => {
+      if (typing(e)) return;
+      if (e.key === "Tab") {
+        e.preventDefault(); // don't move focus around the page
+        setShowSquadBoard(true);
+      } else if ((e.key === "h" || e.key === "H") && !e.repeat) {
+        setShowControls((v) => !v);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === "Tab") setShowSquadBoard(false);
+    };
+    const onBlur = () => setShowSquadBoard(false);
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+      setShowSquadBoard(false);
+    };
+  }, [isPlaying]);
+
+  // Hide the site-wide AI chat bubble while a match is on screen.
+  useEffect(() => {
+    if (!isPlaying) return;
+    document.body.dataset.tankGame = "on";
+    return () => {
+      delete document.body.dataset.tankGame;
+    };
+  }, [isPlaying]);
+
   return (
     <section id="hero" style={{ height: "100vh", position: "relative" }}>
       {/* Mode selection → lobby (online) → play */}
@@ -459,25 +558,32 @@ const NorthKorea: React.FC = () => {
                 </div>
               </button>
 
-              {/* Online (disabled) */}
+              {/* Online — gated behind NEXT_PUBLIC_ENABLE_ONLINE=1 */}
               <button
-                disabled
+                disabled={!ONLINE_ENABLED}
+                onClick={() => {
+                  if (ONLINE_ENABLED) setMultiplayerMode(true);
+                }}
                 style={{
                   padding: "1rem 2rem",
                   fontSize: "1.1rem",
                   fontWeight: 600,
-                  border: "2px solid rgba(255,255,255,0.15)",
+                  border: ONLINE_ENABLED
+                    ? "2px solid rgba(255,255,255,0.5)"
+                    : "2px solid rgba(255,255,255,0.15)",
                   borderRadius: 12,
-                  background: "rgba(255,255,255,0.03)",
-                  color: "rgba(255,255,255,0.3)",
-                  cursor: "not-allowed",
+                  background: ONLINE_ENABLED
+                    ? "rgba(255,255,255,0.1)"
+                    : "rgba(255,255,255,0.03)",
+                  color: ONLINE_ENABLED ? "white" : "rgba(255,255,255,0.3)",
+                  cursor: ONLINE_ENABLED ? "pointer" : "not-allowed",
                   minWidth: 160,
                   position: "relative",
                 }}
               >
                 Online
                 <div style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: 4 }}>
-                  Coming Soon
+                  {ONLINE_ENABLED ? "Multiplayer vs Boss" : "Coming Soon"}
                 </div>
               </button>
             </div>
@@ -582,6 +688,7 @@ const NorthKorea: React.FC = () => {
             multiplayerMode={multiplayerMode}
             remoteBoss={remoteBossState}
             remoteTanksRef={stateChannel.remoteTanksRef}
+            remotePlayersRef={stateChannel.playersRef}
             selfAnonId={anonId}
             selfTankId={selfTankId}
             sendTank={stateChannel.sendTank}
@@ -639,33 +746,61 @@ const NorthKorea: React.FC = () => {
           />
         </Canvas>
 
-        {/* Minimap - Fixed within game area */}
+        {/* Top-left column: minimap, then the compact ally list under it */}
         {isPlaying && !gameOver && (
           <div
             style={{
               position: "absolute",
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              pointerEvents: "none",
+              top: "16px",
+              left: "16px",
               zIndex: 15,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
+              gap: "10px",
+              pointerEvents: "none",
             }}
           >
             <Minimap
+              inline
               playerPosition={playerPosition}
-              enemyPosition={enemyPosition}
+              enemyPosition={
+                multiplayerMode && remoteBossState
+                  ? new THREE.Vector3(remoteBossState.p[0], 0, remoteBossState.p[2])
+                  : enemyPosition
+              }
               boundaryLimit={48}
+              alliesRef={multiplayerMode ? stateChannel.remoteTanksRef : undefined}
             />
+            {room.status === "joined" && (
+              <SquadList
+                players={room.players}
+                selfAnonId={room.self?.anonId ?? null}
+                serverRoster={stateChannel.players}
+                peerRtt={stateChannel.peerRtt}
+              />
+            )}
+            {room.status === "connecting" && (
+              <div
+                style={{
+                  color: "rgba(255,255,255,0.75)",
+                  fontSize: "11px",
+                  textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+                }}
+              >
+                Joining squad…
+              </div>
+            )}
           </div>
         )}
 
-        {/* Multiplayer squad HUD */}
-        {isPlaying && !gameOver && room.status === "joined" && (
+        {/* Squad scoreboard while Tab is held */}
+        {isPlaying && room.status === "joined" && showSquadBoard && (
           <PlayerHUD
             players={room.players}
             selfAnonId={room.self?.anonId ?? null}
             serverRoster={stateChannel.players}
+            peerRtt={stateChannel.peerRtt}
           />
         )}
 
@@ -680,7 +815,7 @@ const NorthKorea: React.FC = () => {
 
         {/* Phase 5: voice chat (push-to-talk on V) */}
         {isPlaying && room.status === "joined" && (
-          <VoicePanel voice={voice} bottomOffset={showControls ? 220 : 50} />
+          <VoicePanel voice={voice} bottomOffset={20} />
         )}
 
         {/* Kill feed (top-center below boss bar) */}
@@ -689,6 +824,7 @@ const NorthKorea: React.FC = () => {
             kills={recentKills}
             players={stateChannel.players}
             selfAnonId={anonId}
+            names={Object.fromEntries(room.players.map((p) => [p.anonId, p.name]))}
           />
         )}
 
@@ -710,29 +846,9 @@ const NorthKorea: React.FC = () => {
           />
         )}
 
-        {/* Multiplayer connecting indicator (same right-side spot as PlayerHUD) */}
-        {isPlaying && room.status === "connecting" && (
-          <div
-            style={{
-              position: "absolute",
-              top: "70px",
-              right: "20px",
-              zIndex: 22,
-              background: "rgba(0,0,0,0.55)",
-              border: "1px solid rgba(255,255,255,0.12)",
-              borderRadius: "8px",
-              padding: "0.5rem 0.75rem",
-              color: "#bfe0ff",
-              fontSize: "0.75rem",
-            }}
-          >
-            Joining squad…
-          </div>
-        )}
-
       </div>
 
-      {/* Player Health Bar - Bottom */}
+      {/* Your health — compact bar, bottom centre */}
       {isPlaying && (
         <div
           style={{
@@ -741,41 +857,47 @@ const NorthKorea: React.FC = () => {
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 20,
-            textAlign: "center",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            pointerEvents: "none",
+            textShadow: "0 1px 2px rgba(0,0,0,0.8)",
           }}
         >
-          <div
+          <span
             style={{
-              color: getHealthColor(playerHealth),
-              fontSize: "14px",
-              marginBottom: "4px",
+              color: "white",
+              fontSize: "15px",
+              fontWeight: 700,
+              fontVariantNumeric: "tabular-nums",
+              minWidth: "3ch",
+              textAlign: "right",
             }}
           >
-            Player
-          </div>
+            {Math.max(0, Math.round(playerHealth))}
+          </span>
           <div
             style={{
-              width: "300px",
-              height: "12px",
-              backgroundColor: "rgba(0,0,0,0.7)",
-              borderRadius: "6px",
+              width: "220px",
+              height: "6px",
+              background: "rgba(0,0,0,0.45)",
+              borderRadius: "3px",
               overflow: "hidden",
-              border: "2px solid rgba(0,255,0,0.5)",
             }}
           >
             <div
               style={{
-                width: `${playerHealth}%`,
+                width: `${Math.max(0, Math.min(100, playerHealth))}%`,
                 height: "100%",
-                backgroundColor: getHealthColor(playerHealth),
-                transition: "all 0.3s ease",
+                background: getHealthColor(playerHealth),
+                transition: "width 0.3s ease",
               }}
             />
           </div>
         </div>
       )}
 
-      {/* Enemy / Boss Health Bar - Top */}
+      {/* Boss / enemy health — slim bar, top centre */}
       {isPlaying && (() => {
         // In multiplayer mode the bar mirrors the authoritative boss HP from
         // the backend broadcast. Falls back to the local enemy HP otherwise.
@@ -790,38 +912,45 @@ const NorthKorea: React.FC = () => {
           <div
             style={{
               position: "absolute",
-              top: "20px",
+              top: "18px",
               left: "50%",
               transform: "translateX(-50%)",
               zIndex: 20,
-              textAlign: "center",
+              width: "min(360px, 50vw)",
+              pointerEvents: "none",
+              textShadow: "0 1px 2px rgba(0,0,0,0.8)",
             }}
           >
             <div
               style={{
-                color: getHealthColor(pct),
-                fontSize: "14px",
+                display: "flex",
+                justifyContent: "space-between",
+                color: "white",
+                fontSize: "11px",
+                fontWeight: 700,
+                letterSpacing: "0.08em",
                 marginBottom: "4px",
               }}
             >
-              {multiplayerMode ? `Boss  ${current} / ${max}` : "Enemy"}
+              <span>{multiplayerMode ? "BOSS" : "ENEMY"}</span>
+              <span style={{ fontVariantNumeric: "tabular-nums", opacity: 0.8 }}>
+                {Math.max(0, Math.round(current))}
+              </span>
             </div>
             <div
               style={{
-                width: "400px",
-                height: "12px",
-                backgroundColor: "rgba(0,0,0,0.7)",
-                borderRadius: "6px",
+                height: "5px",
+                background: "rgba(0,0,0,0.45)",
+                borderRadius: "3px",
                 overflow: "hidden",
-                border: "2px solid rgba(0,255,0,0.5)",
               }}
             >
               <div
                 style={{
                   width: `${pct}%`,
                   height: "100%",
-                  backgroundColor: getHealthColor(pct),
-                  transition: "all 0.3s ease",
+                  background: "#e5484d",
+                  transition: "width 0.3s ease",
                 }}
               />
             </div>
@@ -961,49 +1090,70 @@ const NorthKorea: React.FC = () => {
         </div>
       )}
 
-      {/* Control Instructions - Collapsible, click header to toggle */}
-      {isPlaying && !gameOver && (
+      {/* Key hints — one faint line, bottom right */}
+      {isPlaying && !gameOver && !showControls && (
         <div
           style={{
             position: "absolute",
             bottom: "16px",
             right: "16px",
             zIndex: 20,
-            backgroundColor: "rgba(0, 0, 0, 0.6)",
-            color: "white",
-            padding: "8px",
-            borderRadius: "4px",
-            fontSize: "12px",
-            cursor: "pointer",
-            userSelect: "none",
+            color: "rgba(255,255,255,0.55)",
+            fontSize: "11px",
+            textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+            pointerEvents: "none",
+            whiteSpace: "nowrap",
           }}
-          onClick={() => setShowControls((v) => !v)}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-            <span style={{ fontSize: "10px" }}>{showControls ? "▼" : "▶"}</span>
-            <strong>Controls</strong>
-          </div>
-          {showControls && (
-            <div style={{ marginTop: "6px" }}>
-              <div>WASD / Arrow Keys: Move</div>
-              <div>Enter / Left Click: Fire Cannon</div>
-              <div>Space: Machine Gun</div>
-              <div>B / Right Click: Rear View</div>
-              <div>Mouse: Look Around</div>
-              <div>Scroll: Zoom In/Out</div>
-              <div>T: Chat</div>
-              <div>V: Push-to-Talk</div>
-              <div
-                style={{
-                  marginTop: "4px",
-                  borderTop: "1px solid rgba(255,255,255,0.3)",
-                  paddingTop: "4px",
-                }}
-              >
-                <strong>ESC: Exit Game</strong>
-              </div>
-            </div>
-          )}
+          {multiplayerMode
+            ? "T chat · V talk · Tab squad · H help · Esc exit"
+            : "H help · Esc exit"}
+        </div>
+      )}
+
+      {/* Full controls card — toggled with H */}
+      {isPlaying && !gameOver && showControls && (
+        <div
+          onClick={() => setShowControls(false)}
+          style={{
+            position: "absolute",
+            bottom: "16px",
+            right: "16px",
+            zIndex: 20,
+            background: "rgba(12,12,12,0.78)",
+            color: "white",
+            padding: "10px 12px",
+            borderRadius: "10px",
+            fontSize: "12px",
+            lineHeight: 1.7,
+            backdropFilter: "blur(6px)",
+            cursor: "pointer",
+            display: "grid",
+            gridTemplateColumns: "auto auto",
+            columnGap: "14px",
+          }}
+        >
+          {[
+            ["W A S D", "Move"],
+            ["Left click / Enter", "Cannon"],
+            ["Space", "Machine gun"],
+            ["Mouse · Scroll", "Look · Zoom"],
+            ["B / Right click", "Rear view"],
+            ...(multiplayerMode
+              ? [
+                  ["T", "Chat"],
+                  ["V (hold)", "Talk"],
+                  ["Tab (hold)", "Squad"],
+                ]
+              : []),
+            ["H", "Hide help"],
+            ["Esc", "Exit"],
+          ].map(([k, v]) => (
+            <React.Fragment key={k}>
+              <span style={{ opacity: 0.6, textAlign: "right" }}>{k}</span>
+              <span>{v}</span>
+            </React.Fragment>
+          ))}
         </div>
       )}
 
@@ -1035,36 +1185,43 @@ const NorthKorea: React.FC = () => {
         </div>
       )}
 
-      {/* Exit Button - Only show when playing */}
+      {/* Exit — small, faint, top right (Esc does the same) */}
       {isPlaying && (
         <button
           onClick={() => setIsPlaying(false)}
+          title="Exit game (Esc)"
+          aria-label="Exit game"
           style={{
             position: "absolute",
-            top: "20px",
-            right: "20px",
+            top: "14px",
+            right: "16px",
             zIndex: 20,
-            background: "rgba(255,0,0,0.8)",
-            color: "white",
+            width: "28px",
+            height: "28px",
+            borderRadius: "50%",
+            background: "rgba(0,0,0,0.35)",
+            color: "rgba(255,255,255,0.8)",
             border: "none",
-            padding: "0.5rem 1rem",
-            borderRadius: "5px",
             cursor: "pointer",
             fontSize: "14px",
-            fontWeight: "600",
+            lineHeight: "28px",
+            padding: 0,
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.background = "rgba(255,0,0,1)";
+            e.currentTarget.style.background = "rgba(229,72,77,0.9)";
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.background = "rgba(255,0,0,0.8)";
+            e.currentTarget.style.background = "rgba(0,0,0,0.35)";
           }}
         >
-          ✕ Exit Game
+          ✕
         </button>
       )}
 
       <style>{`
+        body[data-tank-game="on"] .floating-chatbot {
+          display: none !important;
+        }
         @keyframes bounce {
           0%, 20%, 50%, 80%, 100% {
             transform: translateX(-50%) translateY(0);

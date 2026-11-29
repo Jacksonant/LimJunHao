@@ -87,8 +87,11 @@ class PlayerDamageRequest(BaseModel):
 class PlayerHeartbeatRequest(BaseModel):
     room_id: str
     anon_id: str
-    x: float
-    z: float
+    x: float = 0.0
+    z: float = 0.0
+    # True while the player is joined but hasn't pressed play yet: keeps
+    # their seat (not a ghost) without making them a boss target.
+    idle: bool = False
 
 class VoiceTokenRequest(BaseModel):
     room_id: str
@@ -212,7 +215,7 @@ async def player_heartbeat(req: PlayerHeartbeatRequest):
     websocket, but Supabase doesn't fan out websocket-published broadcasts
     to other websocket subscribers — only the REST broadcast API delivers
     to all. So we keep a simple 1Hz HTTP heartbeat instead."""
-    return boss_loop.player_heartbeat(req.room_id, req.anon_id, req.x, req.z)
+    return boss_loop.player_heartbeat(req.room_id, req.anon_id, req.x, req.z, req.idle)
 
 
 @app.post("/voice/token")

@@ -84,6 +84,8 @@ export default function FloatingChatbot() {
 
   return (
     <div
+      // Hidden while the tank game is being played (see NorthKorea.tsx).
+      className="floating-chatbot"
       style={{
         position: "fixed",
         bottom: "24px",

@@ -7,7 +7,8 @@ import { NextRequest, NextResponse } from 'next/server';
  * websocket subscribers — only the REST broadcast API delivers to all.
  * So we keep a simple 1Hz HTTP heartbeat instead.
  *
- * Body: { room_id, anon_id, x, z }
+ * Body: { room_id, anon_id, x, z, idle? }
+ * idle=true: joined but not playing yet (keeps the seat, not a boss target).
  * Returns: { ok, hp, alive }
  */
 
@@ -36,6 +37,7 @@ export async function POST(req: NextRequest) {
         anon_id: anonId,
         x: Number(body?.x) || 0,
         z: Number(body?.z) || 0,
+        idle: body?.idle === true,
       }),
     });
 

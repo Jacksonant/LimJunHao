@@ -13,10 +13,11 @@ import BossTank, {
   bossLocalToWorld,
 } from "./BossTank";
 import RemoteTank from "./RemoteTank";
+import { traceLocal } from "../../lib/multiplayer/netDebug";
 import HealthPickup from "./HealthPickup";
-import type { NetBoss, NetPickup, NetProjectile, NetTankUpdate, TankId } from "../../lib/multiplayer/types";
+import type { NetBoss, NetPickup, NetPlayer, NetProjectile, NetTankUpdate, TankId } from "../../lib/multiplayer/types";
 import {
-  interpolateBuffer,
+  sampleRemoteTank,
   type RemoteTankBuffer,
 } from "../../lib/multiplayer/useStateChannel";
 
@@ -47,6 +48,8 @@ interface NorthKoreaModelProps {
    * The ref pattern keeps us off the React render path at 60Hz.
    */
   remoteTanksRef?: { current: Map<string, RemoteTankBuffer> };
+  /** Server roster by anonId (alive/hp) — used to draw dead players as wrecks. */
+  remotePlayersRef?: { current: Map<string, NetPlayer> };
   /**
    * Local player identity, used to (a) tag outgoing tank broadcasts and
    * (b) annotate damage events with the attacker.
@@ -120,6 +123,7 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
   multiplayerMode = false,
   remoteBoss = null,
   remoteTanksRef,
+  remotePlayersRef,
   selfAnonId = "",
   selfTankId = "dprk",
   sendTank,
@@ -229,7 +233,11 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
   React.useEffect(() => {
     if (isActive && !gameStartTime && !playerDestroyed && !enemyDestroyed) {
       setGameStartTime(Date.now());
-      setShowCountdown(true);
+      // The "battle starts in" countdown is for the offline AI match only.
+      // Online, the backend runs the boss continuously: a local countdown
+      // there popped up on join and again on top of the victory screen
+      // (isActive toggles off/on around it), while the boss kept shooting.
+      setShowCountdown(!multiplayerMode);
       setCountdownValue(4);
     } else if (!isActive) {
       setGameStartTime(null);
@@ -300,8 +308,8 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
    * radius). Cheap, constant-time per remote, and robust against the
    * remote's rotation.
    *
-   * Remote positions come from interpolateBuffer with the same 100ms
-   * render delay RemoteTank uses, so collision matches the visual.
+   * Remote positions come from sampleRemoteTank, the same function
+   * RemoteTank draws with, so collision matches the visual.
    */
   const projectAwayFromRemoteTanks = (
     candidate: THREE.Vector3,
@@ -314,7 +322,7 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
     let x = candidate.x;
     let z = candidate.z;
     let anyCollision = false;
-    const renderTime = Date.now() - 100; // matches RemoteTank RENDER_DELAY_MS
+    const nowMs = Date.now();
 
     const cos = Math.cos(selfRotationY);
     const sin = Math.sin(selfRotationY);
@@ -325,7 +333,7 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
 
     for (const buffer of tanks.values()) {
       // Interpolated remote position at the same render time as RemoteTank.
-      const snap = interpolateBuffer(buffer, renderTime);
+      const snap = sampleRemoteTank(buffer, nowMs);
       const rx = snap.p[0];
       const rz = snap.p[2];
 
@@ -743,7 +751,7 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
           const hitRadiusSq = 2 * 2;
           let victimId: string | null = null;
           for (const [remoteId, buffer] of remoteTanksRef.current) {
-            const snap = interpolateBuffer(buffer, Date.now() - 100);
+            const snap = sampleRemoteTank(buffer, Date.now());
             const rdx = projectile.position.x - snap.p[0];
             const rdz = projectile.position.z - snap.p[2];
             if (rdx * rdx + rdz * rdz <= hitRadiusSq) {
@@ -917,6 +925,7 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
     if (multiplayerMode && sendTank && selfAnonId && playerTankRef.current) {
       const wp = new THREE.Vector3();
       playerTankRef.current.getWorldPosition(wp);
+      traceLocal(wp.x, wp.z);
       sendTank({
         id: selfAnonId,
         tankId: selfTankId,
@@ -954,7 +963,12 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
           unchanged. New joiners appear within one frame (~16ms). */}
       {multiplayerMode && remoteTanksRef &&
         Array.from(remoteTanksRef.current.entries()).map(([id, buffer]) => (
-          <RemoteTank key={id} buffer={buffer} />
+          <RemoteTank
+            key={id}
+            buffer={buffer}
+            tankId={buffer.curr.tankId}
+            dead={remotePlayersRef?.current.get(id)?.alive === false}
+          />
         ))}
 
       {/* Health pickups — broadcast from backend, memoized so they don't

@@ -20,6 +20,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { getSupabase } from '../supabaseClient';
+import { usePeerLink } from './usePeerLink';
 import type {
   NetBoss,
   NetKill,
@@ -40,6 +41,15 @@ const SEND_RATE_TIERS: Array<[number, number, number]> = [
   [7, 167, 500],   // 5-7 players: 6Hz moving, 2Hz idle
   [16, 250, 1000], // 8+ players (paid tier): 4Hz moving, 1Hz idle
 ];
+// Direct (P2P) link rates. No quota on these, so send much faster than
+// over Supabase; a smaller send gap means a smaller render delay.
+const P2P_MOVING_INTERVAL_MS = 33; // ~30Hz
+const P2P_IDLE_INTERVAL_MS = 200;
+// When every peer already gets us over P2P, Supabase only carries a slow
+// full-snapshot keepalive (for late joiners before their link is up).
+const SUPABASE_BACKUP_INTERVAL_MS = 500;
+// Ignore a peer's Supabase tank copies while its P2P stream is this fresh.
+const P2P_FRESH_MS = 500;
 const TANK_STALE_AFTER_MS = 4_000; // drop tanks not heard from in 4s
 const MUZZLE_FLASH_MS = 300; // how long a firing remote tank shows muzzle flash
 // Movement threshold below which we treat the tank as "stationary" and use
@@ -56,13 +66,222 @@ function pickSendInterval(playerCount: number, stationary: boolean): number {
   return stationary ? idle : moving;
 }
 
-/** Two snapshots per remote tank for client-side interpolation. */
+// ---------- Remote tank smoothing (snapshot interpolation) ----------
+//
+// Realtime messages ride a TCP websocket, so they arrive in bursts: a lost
+// packet stalls everything behind it for a few hundred ms, then several
+// land at once. Rendering from *arrival* time turns that into freezes and
+// jumps. Instead we:
+//  1. place each snapshot on the sender's timeline (`st`, mapped onto our
+//     clock via the smallest observed one-way offset),
+//  2. render a little in the past (adaptive delay, sized from the measured
+//     jitter) so there is usually a snapshot on both sides to blend between,
+//  3. dead-reckon briefly from the last velocity when data runs late, and
+//  4. blend away any correction over ~120ms instead of snapping.
+
+const SNAPSHOT_CAP = 32;
+/** Window of (arrival - send) samples used for clock offset + jitter. */
+const OFFSET_WINDOW = 40;
+const MIN_DELAY_MS = 30;
+const MAX_DELAY_MS = 250;
+/** Longest we keep extrapolating past the newest snapshot. */
+const MAX_EXTRAPOLATION_MS = 150;
+/** Time constant for blending away a position correction. */
+const CORRECTION_TAU_MS = 120;
+/** Corrections bigger than this (respawn, teleport) snap instead of glide. */
+const SNAP_DISTANCE = 12;
+
+export interface TankSnapshot {
+  /** Local-clock time at which this state was true on the sender. */
+  at: number;
+  p: [number, number, number];
+  r: number;
+  tr: number;
+  hp: number;
+  moving: boolean;
+}
+
+/** Per-remote-tank state. One mutable object per player for its lifetime. */
 export interface RemoteTankBuffer {
-  prev: NetTankUpdate & { ts: number };
+  /** Latest merged full state (delta payloads are merged onto this). */
   curr: NetTankUpdate & { ts: number };
+  /** Time-ordered snapshots on the local clock. */
+  snaps: TankSnapshot[];
+  /** Recent (arrivalMs - sentMs) samples. */
+  offsets: number[];
+  /** min(offsets): clock difference + fastest one-way latency. */
+  clockOffset: number;
+  /** Current interpolation delay (ms), eased toward the jitter target. */
+  delay: number;
+  /** Visual correction being blended away (added to the sampled pose). */
+  corr: { x: number; y: number; z: number; r: number; at: number };
   /** unix ms of last projectile spawn; used to render muzzle flash. */
   lastShellFireTs?: number;
   lastBulletFireTs?: number;
+}
+
+export interface RemoteTankPose {
+  p: [number, number, number];
+  r: number;
+  tr: number;
+  hp: number;
+  moving: boolean;
+}
+
+function percentile(values: number[], q: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1)))];
+}
+
+function angleDiff(a: number, b: number): number {
+  const TWO_PI = Math.PI * 2;
+  let d = ((b - a) % TWO_PI + TWO_PI) % TWO_PI;
+  if (d > Math.PI) d -= TWO_PI;
+  return d;
+}
+
+/** Pose from the snapshot timeline alone (no correction blend). */
+function sampleTimeline(buffer: RemoteTankBuffer, nowMs: number): RemoteTankPose {
+  const snaps = buffer.snaps;
+  const last = snaps[snaps.length - 1];
+  if (!last) {
+    const c = buffer.curr;
+    return { p: [...c.p], r: c.r, tr: c.tr, hp: c.hp, moving: c.moving };
+  }
+  const renderAt = nowMs - buffer.delay;
+
+  // Before the oldest snapshot: hold it.
+  if (renderAt <= snaps[0].at) {
+    const s = snaps[0];
+    return { p: [...s.p], r: s.r, tr: s.tr, hp: last.hp, moving: s.moving };
+  }
+
+  // Inside the timeline: blend the two snapshots around renderAt.
+  if (renderAt <= last.at) {
+    let i = snaps.length - 1;
+    while (i > 0 && snaps[i - 1].at > renderAt) i--;
+    const a = snaps[i - 1];
+    const b = snaps[i];
+    const t = (renderAt - a.at) / Math.max(1, b.at - a.at);
+    return {
+      p: [
+        a.p[0] + (b.p[0] - a.p[0]) * t,
+        a.p[1] + (b.p[1] - a.p[1]) * t,
+        a.p[2] + (b.p[2] - a.p[2]) * t,
+      ],
+      r: a.r + angleDiff(a.r, b.r) * t,
+      tr: a.tr + angleDiff(a.tr, b.tr) * t,
+      hp: last.hp,
+      moving: b.moving,
+    };
+  }
+
+  // Past the newest snapshot (data is late): keep going at the last
+  // velocity for a short while, but only if the tank was moving.
+  const prev = snaps[snaps.length - 2];
+  if (!last.moving || !prev || last.at - prev.at > 600) {
+    return { p: [...last.p], r: last.r, tr: last.tr, hp: last.hp, moving: last.moving };
+  }
+  const span = Math.max(1, last.at - prev.at);
+  const ahead = Math.min(renderAt - last.at, MAX_EXTRAPOLATION_MS);
+  const k = ahead / span;
+  return {
+    p: [
+      last.p[0] + (last.p[0] - prev.p[0]) * k,
+      last.p[1],
+      last.p[2] + (last.p[2] - prev.p[2]) * k,
+    ],
+    r: last.r + angleDiff(prev.r, last.r) * k,
+    tr: last.tr + angleDiff(prev.tr, last.tr) * k,
+    hp: last.hp,
+    moving: true,
+  };
+}
+
+/**
+ * Where to draw a remote tank right now. Used by rendering, collision and
+ * hit detection so they all agree. Pure read; safe to call many times.
+ */
+export function sampleRemoteTank(buffer: RemoteTankBuffer, nowMs: number): RemoteTankPose {
+  const pose = sampleTimeline(buffer, nowMs);
+  const c = buffer.corr;
+  const fade = Math.exp(-Math.max(0, nowMs - c.at) / CORRECTION_TAU_MS);
+  if (fade > 0.001) {
+    pose.p[0] += c.x * fade;
+    pose.p[1] += c.y * fade;
+    pose.p[2] += c.z * fade;
+    pose.r += c.r * fade;
+  }
+  return pose;
+}
+
+export function createRemoteTankBuffer(state: NetTankUpdate & { ts: number }): RemoteTankBuffer {
+  return {
+    curr: state,
+    snaps: [],
+    offsets: [],
+    clockOffset: 0,
+    delay: MIN_DELAY_MS,
+    corr: { x: 0, y: 0, z: 0, r: 0, at: 0 },
+  };
+}
+
+/** Add a received state to the buffer, keeping the drawn tank continuous. */
+export function pushRemoteSnapshot(
+  buffer: RemoteTankBuffer,
+  state: NetTankUpdate & { ts: number },
+  sentAt: number | undefined,
+  nowMs: number,
+) {
+  const first = buffer.snaps.length === 0;
+  const before = first ? null : sampleRemoteTank(buffer, nowMs);
+
+  // Clock mapping. Without a sender timestamp (older client) fall back to
+  // arrival time, which is what the old code effectively did.
+  const offset = sentAt !== undefined ? nowMs - sentAt : 0;
+  buffer.offsets.push(offset);
+  if (buffer.offsets.length > OFFSET_WINDOW) buffer.offsets.shift();
+  buffer.clockOffset = Math.min(...buffer.offsets);
+  const at = sentAt !== undefined ? sentAt + buffer.clockOffset : nowMs;
+
+  // Drop out-of-order / duplicate snapshots.
+  const last = buffer.snaps[buffer.snaps.length - 1];
+  if (last && at <= last.at) {
+    buffer.curr = state;
+    return;
+  }
+  buffer.snaps.push({ at, p: [...state.p], r: state.r, tr: state.tr, hp: state.hp, moving: state.moving });
+  if (buffer.snaps.length > SNAPSHOT_CAP) buffer.snaps.shift();
+  buffer.curr = state;
+
+  // Delay target = typical send gap + how late packets usually run.
+  if (buffer.snaps.length >= 3) {
+    const gaps: number[] = [];
+    for (let i = Math.max(1, buffer.snaps.length - 10); i < buffer.snaps.length; i++) {
+      if (buffer.snaps[i].moving) gaps.push(buffer.snaps[i].at - buffer.snaps[i - 1].at);
+    }
+    const sendGap = gaps.length ? percentile(gaps, 0.5) : 100;
+    const lateness = buffer.offsets.map((o) => o - buffer.clockOffset);
+    const target = Math.min(
+      MAX_DELAY_MS,
+      Math.max(MIN_DELAY_MS, sendGap + percentile(lateness, 0.5)),
+    );
+    // Ease toward the target so the render clock never jumps.
+    buffer.delay += (target - buffer.delay) * 0.25;
+  }
+
+  if (!before) return;
+  // Whatever moved the drawn tank (new data, new delay) becomes a
+  // correction that fades out, unless it's a respawn-sized jump.
+  const after = sampleTimeline(buffer, nowMs);
+  const dx = before.p[0] - after.p[0];
+  const dy = before.p[1] - after.p[1];
+  const dz = before.p[2] - after.p[2];
+  if (dx * dx + dz * dz > SNAP_DISTANCE * SNAP_DISTANCE) {
+    buffer.corr = { x: 0, y: 0, z: 0, r: 0, at: nowMs };
+  } else {
+    buffer.corr = { x: dx, y: dy, z: dz, r: angleDiff(after.r, before.r), at: nowMs };
+  }
 }
 
 export interface StateChannelOptions {
@@ -111,6 +330,8 @@ export interface StateChannel {
    * either the channel isn't open or the throttle is gating everything.
    */
   tankSentRef: { current: number };
+  /** Direct-link round-trip time per peer (ms). Missing = no direct link. */
+  peerRtt: Record<string, number>;
 }
 
 export function useStateChannel(
@@ -138,6 +359,13 @@ export function useStateChannel(
   // Last broadcast position for stationary detection
   const lastSentPRef = useRef<[number, number, number]>([0, 0, 0]);
   const lastSentRRef = useRef<number>(0);
+  const lastSentMovingRef = useRef<boolean>(false);
+  const lastP2PSendAtRef = useRef<number>(0);
+  const lastP2PMovingRef = useRef<boolean>(false);
+  // Last time a tank frame arrived from each peer over the direct link.
+  const p2pTankAtRef = useRef<Map<string, number>>(new Map());
+  // Recently seen projectile ids (shots travel over both transports).
+  const seenShotsRef = useRef<Set<string>>(new Set());
   // Last fully-sent tank snapshot. Used by sendTank to compute the
   // field-omission delta and decide when to send a keepalive full snapshot.
   const lastFullTankRef = useRef<NetTankUpdate | null>(null);
@@ -155,6 +383,79 @@ export function useStateChannel(
   // gate the websocket on isPlaying so visitors who never click play
   // don't consume realtime connection quota.
   const enabled = options.enabled !== false;
+
+  // Shared by both transports (Supabase broadcast and direct P2P link).
+  const handleTankRef = useRef<(p: Partial<NetTankUpdate> | undefined) => void>(() => {});
+  handleTankRef.current = (p) => {
+    // Tank broadcasts use field-omission delta encoding over Supabase: any
+    // field equal to the previously-sent value is omitted to save bytes.
+    // We merge the incoming partial payload onto the existing snapshot.
+    // Direct-link frames are always full snapshots.
+    if (!p || !p.id || p.id === selfAnonId) return;
+
+    const now = Date.now();
+    const map = remoteTanksRef.current;
+    const existing = map.get(p.id);
+    const base = existing?.curr;
+    const merged: NetTankUpdate & { ts: number } = {
+      t: 'tank',
+      id: p.id,
+      tankId: p.tankId ?? base?.tankId ?? 'dprk',
+      p: p.p ?? base?.p ?? [0, -0.05, 0],
+      r: p.r ?? base?.r ?? 0,
+      tr: p.tr ?? base?.tr ?? 0,
+      hp: p.hp ?? base?.hp ?? 100,
+      moving: p.moving ?? base?.moving ?? false,
+      ts: now,
+    };
+
+    // One buffer object per remote for its whole life: RemoteTank reads
+    // it every frame, so mutating in place is always seen immediately.
+    if (existing) {
+      pushRemoteSnapshot(existing, merged, p.st, now);
+    } else {
+      const buffer = createRemoteTankBuffer(merged);
+      pushRemoteSnapshot(buffer, merged, p.st, now);
+      map.set(p.id, buffer);
+    }
+  };
+
+  const handleShootRef = useRef<(p: NetProjectile | undefined) => void>(() => {});
+  handleShootRef.current = (p) => {
+    if (!p || !p.id || p.id === selfAnonId) return;
+    if (p.sid) {
+      const seen = seenShotsRef.current;
+      if (seen.has(p.sid)) return;
+      seen.add(p.sid);
+      if (seen.size > 500) seen.delete(seen.values().next().value as string);
+    }
+
+    // Tag the shooter's remote tank so RemoteTank can flash its muzzle.
+    const buffer = remoteTanksRef.current.get(p.id);
+    if (buffer) {
+      const now = Date.now();
+      if (p.kind === 'shell') buffer.lastShellFireTs = now;
+      else buffer.lastBulletFireTs = now;
+    }
+
+    onProjectileRef.current?.(p);
+  };
+
+  const peer = usePeerLink(roomId, selfAnonId, !!roomId && enabled, (event, payload, from) => {
+    if (event === 'tank') {
+      const p = payload as Partial<NetTankUpdate> | undefined;
+      if (!p || p.id !== from) return; // a peer may only speak for itself
+      p2pTankAtRef.current.set(from, Date.now());
+      handleTankRef.current(p);
+    } else if (event === 'shoot') {
+      const p = payload as NetProjectile | undefined;
+      if (!p || p.id !== from) return;
+      handleShootRef.current(p);
+    }
+  });
+  const peerSendRef = useRef(peer.send);
+  peerSendRef.current = peer.send;
+  const openPeersRef = peer.openPeersRef;
 
   useEffect(() => {
     if (!roomId || !enabled) {
@@ -206,63 +507,15 @@ export function useStateChannel(
     });
 
     channel.on('broadcast', { event: 'tank' }, ({ payload }) => {
-      // Tank broadcasts use field-omission delta encoding: any field
-      // equal to the previously-sent value is omitted to save bytes.
-      // We merge the incoming partial payload onto the existing snapshot.
-      // Required fields on every send: t, id. Everything else is optional
-      // and inherits from the prior snapshot.
       const p = payload as Partial<NetTankUpdate> | undefined;
-      if (!p || !p.id || p.id === selfAnonId) return;
-
-      const now = Date.now();
-      const map = remoteTanksRef.current;
-      const existing = map.get(p.id);
-
-      // Build the merged snapshot. For a brand-new player we need a
-      // bootstrap full payload — sender guarantees that the first send
-      // is full and the keepalive every 2s is full. If we somehow get a
-      // partial first, fill missing fields with safe defaults so the
-      // tank still renders (just at origin).
-      const base = existing?.curr;
-      const merged: NetTankUpdate & { ts: number } = {
-        t: 'tank',
-        id: p.id,
-        tankId: p.tankId ?? base?.tankId ?? 'dprk',
-        p: p.p ?? base?.p ?? [0, -0.05, 0],
-        r: p.r ?? base?.r ?? 0,
-        tr: p.tr ?? base?.tr ?? 0,
-        hp: p.hp ?? base?.hp ?? 100,
-        moving: p.moving ?? base?.moving ?? false,
-        ts: now,
-      };
-
-      if (existing) {
-        // Slide window: prev = old curr, curr = new; preserve fire timestamps.
-        map.set(p.id, {
-          prev: existing.curr,
-          curr: merged,
-          lastShellFireTs: existing.lastShellFireTs,
-          lastBulletFireTs: existing.lastBulletFireTs,
-        });
-      } else {
-        map.set(p.id, { prev: merged, curr: merged });
-      }
+      // While a peer's direct link is delivering, its Supabase copies are
+      // older duplicates of what we already have; skip them.
+      if (p?.id && Date.now() - (p2pTankAtRef.current.get(p.id) ?? 0) < P2P_FRESH_MS) return;
+      handleTankRef.current(p);
     });
 
     channel.on('broadcast', { event: 'shoot' }, ({ payload }) => {
-      const p = payload as NetProjectile | undefined;
-      if (!p || !p.id || p.id === selfAnonId) return;
-
-      // Tag the shooter's remote tank so RemoteTank can flash its muzzle.
-      const map = remoteTanksRef.current;
-      const buffer = map.get(p.id);
-      if (buffer) {
-        const now = Date.now();
-        if (p.kind === 'shell') buffer.lastShellFireTs = now;
-        else buffer.lastBulletFireTs = now;
-      }
-
-      onProjectileRef.current?.(p);
+      handleShootRef.current(payload as NetProjectile | undefined);
     });
 
     channel.subscribe((status) => {
@@ -295,6 +548,8 @@ export function useStateChannel(
       lastFullTankRef.current = null;
       lastFullTankSentAtRef.current = 0;
       remoteTanksRef.current.clear();
+      p2pTankAtRef.current.clear();
+      seenShotsRef.current.clear();
     };
   }, [roomId, selfAnonId, enabled]);
 
@@ -315,17 +570,6 @@ export function useStateChannel(
       const movedSq = dx * dx + dy * dy + dz * dz;
       const stationary = movedSq < STATIONARY_THRESHOLD_SQ &&
                          Math.abs(update.r - lastSentRRef.current) < 0.01;
-      const interval = pickSendInterval(playerCountRef.current, stationary);
-
-      if (elapsed < interval) return;
-      lastSendAtRef.current = now;
-      lastSentPRef.current = [update.p[0], update.p[1], update.p[2]];
-      lastSentRRef.current = update.r;
-
-      const channel = channelRef.current;
-      if (!channel) return;
-
-      // Round to trim payload size before computing the delta.
       const rounded: NetTankUpdate = {
         t: 'tank',
         id: update.id,
@@ -339,7 +583,42 @@ export function useStateChannel(
         tr: Math.round(update.tr * 1000) / 1000,
         hp: Math.round(update.hp),
         moving: update.moving,
+        st: now,
       };
+
+      // Direct link: fast, full snapshots (the channel is lossy, so no
+      // deltas). Start/stop changes go out immediately.
+      const p2pMovingChanged = update.moving !== lastP2PMovingRef.current;
+      const p2pInterval = update.moving ? P2P_MOVING_INTERVAL_MS : P2P_IDLE_INTERVAL_MS;
+      let reached = new Set<string>();
+      if (now - lastP2PSendAtRef.current >= p2pInterval || p2pMovingChanged) {
+        reached = peerSendRef.current('tank', rounded);
+        if (reached.size > 0) {
+          lastP2PSendAtRef.current = now;
+          lastP2PMovingRef.current = update.moving;
+        }
+      }
+
+      // Supabase: everyone not on a direct link still needs the normal
+      // rate; if all peers are direct, just a slow keepalive.
+      const others = Array.from(playersRef.current.keys()).filter((id) => id !== update.id);
+      const allDirect =
+        others.length > 0 && others.every((id) => openPeersRef.current.has(id));
+      const interval = allDirect
+        ? SUPABASE_BACKUP_INTERVAL_MS
+        : pickSendInterval(playerCountRef.current, stationary);
+      // Start/stop changes go out immediately so receivers don't keep
+      // extrapolating a tank that already stopped (or sit on one that left).
+      const movingChanged = !allDirect && update.moving !== lastSentMovingRef.current;
+
+      if (elapsed < interval && !movingChanged) return;
+      lastSendAtRef.current = now;
+      lastSentMovingRef.current = update.moving;
+      lastSentPRef.current = [update.p[0], update.p[1], update.p[2]];
+      lastSentRRef.current = update.r;
+
+      const channel = channelRef.current;
+      if (!channel) return;
 
       // Field-omission delta: only include fields whose VALUE differs from
       // the previously-sent snapshot. Position is compared by element so a
@@ -356,7 +635,7 @@ export function useStateChannel(
         lastFullTankRef.current = rounded;
         lastFullTankSentAtRef.current = now;
       } else {
-        payload = { t: 'tank', id: rounded.id };
+        payload = { t: 'tank', id: rounded.id, st: now };
         if (rounded.tankId !== prev!.tankId) payload.tankId = rounded.tankId;
         // Position: send the WHOLE p array if any element differs (tiny array).
         if (
@@ -383,19 +662,23 @@ export function useStateChannel(
         payload,
       });
     };
-  }, []);
+  }, [openPeersRef]);
 
   const sendProjectile = useMemo(() => {
     return (projectile: Omit<NetProjectile, 't'>) => {
       // Not throttled — projectile events are discrete and rare compared
       // to position updates. Clients should fire at most ~10Hz machine-gun.
+      // Sent on both transports (direct is fast but lossy, Supabase is
+      // reliable); receivers drop the second copy by `sid`.
+      const payload: NetProjectile = {
+        t: 'shoot',
+        ...projectile,
+        sid: `${projectile.id.slice(0, 8)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      };
+      peerSendRef.current('shoot', payload);
       const channel = channelRef.current;
       if (!channel) return;
-      void channel.send({
-        type: 'broadcast',
-        event: 'shoot',
-        payload: { t: 'shoot', ...projectile } as NetProjectile,
-      });
+      void channel.send({ type: 'broadcast', event: 'shoot', payload });
     };
   }, []);
 
@@ -409,6 +692,7 @@ export function useStateChannel(
     sendTank,
     sendProjectile,
     tankSentRef,
+    peerRtt: peer.rtt,
   };
 }
 
@@ -416,44 +700,4 @@ export function useStateChannel(
 export function isMuzzleFlashing(lastTs: number | undefined, now: number): boolean {
   if (!lastTs) return false;
   return now - lastTs < MUZZLE_FLASH_MS;
-}
-
-/**
- * Helper used by RemoteTank to compute the interpolated render position
- * with a fixed render delay. The render delay matches SEND_INTERVAL_MS so
- * we always have a `prev → curr` segment to lerp between.
- */
-export function interpolateBuffer(
-  buffer: RemoteTankBuffer,
-  renderTimeMs: number,
-): {
-  p: [number, number, number];
-  r: number;
-  tr: number;
-  hp: number;
-  moving: boolean;
-} {
-  const { prev, curr } = buffer;
-  const span = Math.max(1, curr.ts - prev.ts);
-  const t = Math.max(0, Math.min(1, (renderTimeMs - prev.ts) / span));
-
-  return {
-    p: [
-      prev.p[0] + (curr.p[0] - prev.p[0]) * t,
-      prev.p[1] + (curr.p[1] - prev.p[1]) * t,
-      prev.p[2] + (curr.p[2] - prev.p[2]) * t,
-    ],
-    // Wrap-aware angular lerp.
-    r: lerpAngle(prev.r, curr.r, t),
-    tr: lerpAngle(prev.tr, curr.tr, t),
-    hp: curr.hp,
-    moving: curr.moving,
-  };
-}
-
-function lerpAngle(a: number, b: number, t: number): number {
-  const TWO_PI = Math.PI * 2;
-  let diff = ((b - a) % TWO_PI + TWO_PI) % TWO_PI;
-  if (diff > Math.PI) diff -= TWO_PI;
-  return a + diff * t;
 }

@@ -1,8 +1,9 @@
 'use client';
 
 /**
- * PlayerHUD — squad list (top-right) showing every player in the room with
- * a slim HP bar + kills/deaths.
+ * PlayerHUD — the full squad scoreboard, shown while Tab is held (like the
+ * scoreboard in most team shooters). Every player with HP, kills/deaths and
+ * direct-link ping. The always-on HUD uses the compact SquadList instead.
  *
  * Authoritative HP/kills/deaths come from the server roster (NetPlayer[])
  * broadcast at 5Hz. We fall back to full HP if a presence player isn't yet
@@ -19,6 +20,8 @@ interface PlayerHUDProps {
   selfAnonId: string | null;
   /** Server-authoritative roster (hp, alive, kills, deaths) */
   serverRoster: NetPlayer[];
+  /** Direct-link round-trip ms per remote player; missing = via relay. */
+  peerRtt?: Record<string, number>;
 }
 
 const PLAYER_MAX_HP = 100;
@@ -35,6 +38,7 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
   players,
   selfAnonId,
   serverRoster,
+  peerRtt = {},
 }) => {
   if (players.length === 0) return null;
 
@@ -44,20 +48,20 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
   return (
     <div
       style={{
-        // Top-right, just below the Exit Game button. Top-left is the minimap.
         position: 'absolute',
-        top: '70px',
-        right: '20px',
-        zIndex: 22,
-        background: 'rgba(0,0,0,0.55)',
+        top: '50%',
+        left: '50%',
+        transform: 'translate(-50%, -50%)',
+        zIndex: 40,
+        background: 'rgba(12,12,12,0.82)',
         border: '1px solid rgba(255,255,255,0.12)',
-        borderRadius: '8px',
-        padding: '0.55rem 0.75rem',
+        borderRadius: '12px',
+        padding: '0.9rem 1.1rem',
         color: 'white',
-        fontSize: '0.78rem',
-        minWidth: '200px',
-        maxWidth: '240px',
-        backdropFilter: 'blur(4px)',
+        fontSize: '0.85rem',
+        width: 'min(360px, 90vw)',
+        backdropFilter: 'blur(8px)',
+        pointerEvents: 'none',
       }}
     >
       <div
@@ -124,6 +128,29 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
                   </span>
                 )}
               </span>
+              {!isSelf && (
+                <span
+                  style={{
+                    fontSize: '0.62rem',
+                    fontVariantNumeric: 'tabular-nums',
+                    color:
+                      peerRtt[p.anonId] === undefined
+                        ? 'rgba(255,255,255,0.45)'
+                        : peerRtt[p.anonId] < 50
+                          ? '#5fff5f'
+                          : '#ffe24a',
+                  }}
+                  title={
+                    peerRtt[p.anonId] === undefined
+                      ? 'No direct link yet — going through the server'
+                      : 'Round trip over the direct link'
+                  }
+                >
+                  {peerRtt[p.anonId] === undefined
+                    ? 'relay'
+                    : `${Math.max(1, Math.round(peerRtt[p.anonId]))}ms`}
+                </span>
+              )}
               <span
                 style={{
                   fontSize: '0.66rem',

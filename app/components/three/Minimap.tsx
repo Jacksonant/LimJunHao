@@ -1,16 +1,48 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import * as THREE from 'three';
+import {
+  sampleRemoteTank,
+  type RemoteTankBuffer,
+} from '../../lib/multiplayer/useStateChannel';
 
 interface MinimapProps {
   playerPosition: THREE.Vector3;
+  /** Enemy dot: the AI tank offline, the boss online. */
   enemyPosition: THREE.Vector3;
   boundaryLimit: number;
+  /** Other players (online mode). Live map, sampled ~10Hz. */
+  alliesRef?: { current: Map<string, RemoteTankBuffer> };
+  /** Lay out in normal flow (inside a HUD column) instead of fixed. */
+  inline?: boolean;
 }
 
-const Minimap: React.FC<MinimapProps> = ({ playerPosition, enemyPosition, boundaryLimit }) => {
+const SELF_COLOR = '#9a9a9a';
+const ALLY_COLOR = '#3fa9ff';
+
+const Minimap: React.FC<MinimapProps> = ({
+  playerPosition,
+  enemyPosition,
+  boundaryLimit,
+  alliesRef,
+  inline = false,
+}) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  // Allies live in a ref that changes without re-rendering us, so poll it.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!alliesRef) return;
+    const id = setInterval(() => setTick((t) => t + 1), 100);
+    return () => clearInterval(id);
+  }, [alliesRef]);
+  const now = Date.now();
+  const allies = alliesRef
+    ? Array.from(alliesRef.current.entries()).map(([id, buf]) => {
+        const pose = sampleRemoteTank(buf, now);
+        return { id, x: pose.p[0], z: pose.p[2] };
+      })
+    : [];
   const mapSize = isExpanded ? 200 : 120;
   const scale = mapSize / (boundaryLimit * 2);
 
@@ -23,15 +55,16 @@ const Minimap: React.FC<MinimapProps> = ({ playerPosition, enemyPosition, bounda
     <div
       className="minimap-container"
       style={{
-        position: 'fixed',
-        top: '20px',
-        left: '20px',
+        position: inline ? 'relative' : 'fixed',
+        top: inline ? undefined : '20px',
+        left: inline ? undefined : '20px',
+        flexShrink: 0,
         width: `${mapSize}px`,
         height: `${mapSize}px`,
         backgroundColor: '#1a1a1a',
         border: '2px solid rgba(255, 255, 255, 0.2)',
         borderRadius: '8px',
-        zIndex: 1000,
+        zIndex: inline ? undefined : 1000,
         boxShadow: '0 4px 12px rgba(0, 0, 0, 0.4)',
         transition: 'all 0.3s ease',
         cursor: 'pointer',
@@ -81,15 +114,34 @@ const Minimap: React.FC<MinimapProps> = ({ playerPosition, enemyPosition, bounda
           top: `${playerZ}px`,
           width: '10px',
           height: '10px',
-          backgroundColor: '#00ff00',
+          backgroundColor: SELF_COLOR,
           border: '2px solid #ffffff',
           borderRadius: '50%',
           transform: 'translate(-50%, -50%)',
-          boxShadow: '0 0 8px rgba(0, 255, 0, 0.6)',
-          animation: 'minimap-pulse 2s infinite'
+          boxShadow: '0 0 4px rgba(0, 0, 0, 0.5)',
+          zIndex: 1
         }}
       />
       
+      {/* Allies (other players) */}
+      {allies.map((a) => (
+        <div
+          key={a.id}
+          style={{
+            position: 'absolute',
+            left: `${(a.x + boundaryLimit) * scale}px`,
+            top: `${(a.z + boundaryLimit) * scale}px`,
+            width: '8px',
+            height: '8px',
+            backgroundColor: ALLY_COLOR,
+            border: '2px solid #ffffff',
+            borderRadius: '50%',
+            transform: 'translate(-50%, -50%)',
+            boxShadow: '0 0 6px rgba(63, 169, 255, 0.6)',
+          }}
+        />
+      ))}
+
       {/* Enemy Tank */}
       <div
         style={{
@@ -143,9 +195,15 @@ const Minimap: React.FC<MinimapProps> = ({ playerPosition, enemyPosition, bounda
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', marginBottom: '2px' }}>
-            <div style={{ width: '6px', height: '6px', backgroundColor: '#00ff00', borderRadius: '50%', marginRight: '4px' }} />
-            Player
+            <div style={{ width: '6px', height: '6px', backgroundColor: SELF_COLOR, borderRadius: '50%', marginRight: '4px' }} />
+            You
           </div>
+          {alliesRef && (
+            <div style={{ display: 'flex', alignItems: 'center', marginBottom: '2px' }}>
+              <div style={{ width: '6px', height: '6px', backgroundColor: ALLY_COLOR, borderRadius: '50%', marginRight: '4px' }} />
+              Ally
+            </div>
+          )}
           <div style={{ display: 'flex', alignItems: 'center' }}>
             <div style={{ width: '6px', height: '6px', backgroundColor: '#ff0000', borderRadius: '50%', marginRight: '4px' }} />
             Enemy
