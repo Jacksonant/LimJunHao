@@ -6,10 +6,9 @@
  * Replaces (well, wraps) the existing "Click to play" CTA on the NorthKorea
  * section. Flow:
  *   1. Player fills in name / country / tank / control scheme.
- *   2. We fetch /api/boss/health to wake the Render free-tier backend. This
- *      can take up to ~60s on cold start; show a progress spinner.
- *   3. Once the backend is awake, call onReady({ opts, bossStatus }) so the
- *      parent can trigger useRoom.join(opts) and start the game.
+ *   2. DEPLOY calls onReady(opts) right away; the parent joins the room and
+ *      starts the game. Waking the game server happens in the background
+ *      (see NorthKorea.tsx), so nobody waits on a spinner here.
  */
 
 import React, { useState } from 'react';
@@ -33,58 +32,33 @@ interface LobbyOverlayProps {
   onCancel?: () => void;
 }
 
-type Phase = 'form' | 'waking' | 'error';
 
 const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
   const [name, setName] = useState('');
   const [tankId, setTankId] = useState<TankId>(DEFAULT_TANK_ID);
   const [controlScheme, setControlScheme] = useState<ControlScheme>('cs');
-  const [phase, setPhase] = useState<Phase>('form');
-  const [error, setError] = useState<string | null>(null);
 
   const selectedTank = TANK_CATALOG.find((t) => t.id === tankId) ?? TANK_CATALOG[0];
 
   const canSubmit = name.trim().length >= 1 && name.trim().length <= 20;
 
-  const handleJoin = async () => {
+  // Join right away. Tanks see each other through Supabase / the direct
+  // link, which don't need the game server; only the boss does. The
+  // server (Render free plan) can take a minute to wake, so NorthKorea
+  // wakes it in the background and shows a small in-game note until the
+  // boss arrives. Waiting here made players sit on a spinner and look
+  // "stuck", and a player who gave up never joined the room at all.
+  const handleJoin = () => {
     if (!canSubmit) return;
-    setPhase('waking');
-    setError(null);
-
-    try {
-      // The backend sleeps when idle (Render free plan) and the first
-      // request can time out while it boots. Keep asking for up to ~2 min
-      // instead of failing on the first 502.
-      const deadline = Date.now() + 120_000;
-      let data: { ok?: boolean; error?: string; backend?: unknown } = {};
-      for (;;) {
-        try {
-          const response = await fetch('/api/boss/health', { cache: 'no-store' });
-          data = await response.json().catch(() => ({}));
-          if (response.ok && data?.ok !== false) break;
-        } catch {
-          /* network blip while waking — retry */
-        }
-        if (Date.now() > deadline) {
-          throw new Error(data?.error || 'The game server did not wake up. Please try again.');
-        }
-        await new Promise((r) => setTimeout(r, 3000));
-      }
-
-      onReady(
-        {
-          name: name.trim(),
-          country: selectedTank.country,
-          tankId,
-          controlScheme,
-        },
-        (data?.backend as BossStatus) ?? null,
-      );
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
-      setPhase('error');
-    }
+    onReady(
+      {
+        name: name.trim(),
+        country: selectedTank.country,
+        tankId,
+        controlScheme,
+      },
+      null,
+    );
   };
 
   return (
@@ -144,7 +118,6 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
           maxLength={20}
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. Iron Tiger"
-          disabled={phase === 'waking'}
           style={{
             width: '100%',
             padding: '0.7rem 0.9rem',
@@ -176,7 +149,6 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                   key={t.id}
                   type="button"
                   onClick={() => setTankId(t.id)}
-                  disabled={phase === 'waking'}
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -236,7 +208,6 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                   key={scheme.id}
                   type="button"
                   onClick={() => setControlScheme(scheme.id)}
-                  disabled={phase === 'waking'}
                   style={{
                     flex: 1,
                     padding: '0.7rem',
@@ -262,81 +233,34 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
           </div>
         </div>
 
-        {/* Status / error */}
-        {phase === 'error' && error && (
-          <div
-            style={{
-              marginTop: '1rem',
-              padding: '0.7rem 0.9rem',
-              borderRadius: '6px',
-              background: 'rgba(220,60,60,0.15)',
-              border: '1px solid rgba(220,60,60,0.4)',
-              color: '#ffb4b4',
-              fontSize: '0.8rem',
-            }}
-          >
-            {error}
-          </div>
-        )}
-
-        {phase === 'waking' && (
-          <div
-            style={{
-              marginTop: '1rem',
-              padding: '0.7rem 0.9rem',
-              borderRadius: '6px',
-              background: 'rgba(90,176,255,0.12)',
-              border: '1px solid rgba(90,176,255,0.35)',
-              color: '#bfe0ff',
-              fontSize: '0.82rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.6rem',
-            }}
-          >
-            <div
-              style={{
-                width: 14,
-                height: 14,
-                border: '2px solid rgba(255,255,255,0.2)',
-                borderTopColor: '#bfe0ff',
-                borderRadius: '50%',
-                animation: 'lobbySpin 0.8s linear infinite',
-              }}
-            />
-            Waking the game server… (can take up to a minute on first load)
-          </div>
-        )}
-
         {/* Actions */}
         <div style={{ marginTop: '1.4rem', display: 'flex', gap: '0.6rem' }}>
           <button
             type="button"
             onClick={handleJoin}
-            disabled={!canSubmit || phase === 'waking'}
+            disabled={!canSubmit}
             style={{
               flex: 1,
               padding: '0.9rem',
               borderRadius: '8px',
               border: 'none',
               background:
-                canSubmit && phase !== 'waking'
+                canSubmit
                   ? 'linear-gradient(135deg, #e60012 0%, #8a000a 100%)'
                   : 'rgba(255,255,255,0.08)',
               color: 'white',
               fontWeight: 800,
               fontSize: '1rem',
-              cursor: canSubmit && phase !== 'waking' ? 'pointer' : 'not-allowed',
+              cursor: canSubmit ? 'pointer' : 'not-allowed',
               letterSpacing: '0.04em',
             }}
           >
-            {phase === 'waking' ? 'Joining…' : 'DEPLOY'}
+            DEPLOY
           </button>
           {onCancel && (
             <button
               type="button"
               onClick={onCancel}
-              disabled={phase === 'waking'}
               style={{
                 padding: '0.9rem 1.2rem',
                 borderRadius: '8px',
@@ -351,11 +275,6 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
           )}
         </div>
 
-        <style>{`
-          @keyframes lobbySpin {
-            to { transform: rotate(360deg); }
-          }
-        `}</style>
       </div>
     </div>
   );

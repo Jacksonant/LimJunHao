@@ -290,6 +290,36 @@ const NorthKorea: React.FC = () => {
     return () => clearInterval(interval);
   }, [multiplayerMode, isPlaying, anonId, room.roomId]);
 
+  // Wake the game server as soon as Online is chosen (while the player is
+  // still typing a callsign), and keep trying until it answers. Render's
+  // free plan sleeps after 15 min idle and the first request through the
+  // Netlify function times out (~30s) while it boots.
+  const [serverAwake, setServerAwake] = useState(false);
+  useEffect(() => {
+    if (!multiplayerMode) return;
+    let cancelled = false;
+    const deadline = Date.now() + 4 * 60_000;
+    const attempt = async () => {
+      while (!cancelled && Date.now() < deadline) {
+        try {
+          const res = await fetch("/api/boss/health", { cache: "no-store" });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.ok !== false) {
+            if (!cancelled) setServerAwake(true);
+            return;
+          }
+        } catch {
+          /* still waking */
+        }
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    };
+    void attempt();
+    return () => {
+      cancelled = true;
+    };
+  }, [multiplayerMode]);
+
   // Server-warm ping: Render Free sleeps the backend after 15 min of
   // idle. While someone is actively playing we ping /api/boss/health
   // every 10 min so the backend never goes to sleep mid-match. The
@@ -827,6 +857,30 @@ const NorthKorea: React.FC = () => {
                 Joining squad…
               </div>
             )}
+          </div>
+        )}
+
+        {/* Boss not here yet: the game server is still waking up */}
+        {isPlaying && multiplayerMode && room.status === "joined" && !remoteBossState && (
+          <div
+            style={{
+              position: "absolute",
+              top: "52px",
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 21,
+              padding: "4px 12px",
+              borderRadius: "999px",
+              background: "rgba(0,0,0,0.5)",
+              color: "rgba(255,255,255,0.85)",
+              fontSize: "12px",
+              pointerEvents: "none",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {serverAwake
+              ? "Boss incoming…"
+              : "Waking the game server… the boss joins in a moment"}
           </div>
         )}
 
