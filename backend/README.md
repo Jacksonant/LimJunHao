@@ -119,3 +119,15 @@ pip install -r requirements.txt
 2. **Function Calling** - AI can use external tools
 3. **RAG** - Retrieval Augmented Generation with embeddings
 4. **System Prompts** - Control AI behavior
+
+## Deploy
+
+Production runs on Render (`https://limjunhao.onrender.com`), Root Directory
+`backend/`, start command `uvicorn main:app --host 0.0.0.0 --port $PORT`.
+
+- Auto-Deploy is "On Commit" from `main`: a push redeploys only when it
+  changes files under `backend/` (Render's root-directory rule).
+- Pushes that only touch the website don't restart the backend.
+- Production shares one Supabase project with the website. Don't run a local
+  backend against it while Render is awake, or two boss loops will fight over
+  the same rooms.
