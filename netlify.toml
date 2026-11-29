@@ -5,3 +5,5 @@
 
 [build.environment]
   NODE_VERSION = "22"
+  # Turns the Online (multiplayer) button on. Read at build time.
+  NEXT_PUBLIC_ENABLE_ONLINE = "1"

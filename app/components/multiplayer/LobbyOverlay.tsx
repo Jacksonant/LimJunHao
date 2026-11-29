@@ -52,11 +52,23 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
     setError(null);
 
     try {
-      const response = await fetch('/api/boss/health', { cache: 'no-store' });
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok || data?.ok === false) {
-        throw new Error(data?.error || `Backend not ready (${response.status})`);
+      // The backend sleeps when idle (Render free plan) and the first
+      // request can time out while it boots. Keep asking for up to ~2 min
+      // instead of failing on the first 502.
+      const deadline = Date.now() + 120_000;
+      let data: { ok?: boolean; error?: string; backend?: unknown } = {};
+      for (;;) {
+        try {
+          const response = await fetch('/api/boss/health', { cache: 'no-store' });
+          data = await response.json().catch(() => ({}));
+          if (response.ok && data?.ok !== false) break;
+        } catch {
+          /* network blip while waking — retry */
+        }
+        if (Date.now() > deadline) {
+          throw new Error(data?.error || 'The game server did not wake up. Please try again.');
+        }
+        await new Promise((r) => setTimeout(r, 3000));
       }
 
       onReady(
@@ -292,7 +304,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                 animation: 'lobbySpin 0.8s linear infinite',
               }}
             />
-            Waking the boss… (can take up to 60 s on first load)
+            Waking the game server… (can take up to a minute on first load)
           </div>
         )}
 
