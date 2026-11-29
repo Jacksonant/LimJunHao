@@ -14,11 +14,13 @@ import type { NetChatMessage } from '../../lib/multiplayer/types';
 
 interface ChatPanelProps {
   messages: NetChatMessage[];
+  /** System lines such as "X left the game", shown inline with chat. */
+  notices?: Array<{ key: string; text: string; ts: number }>;
   selfAnonId: string;
   onSend: (text: string) => void;
 }
 
-const ChatPanel: React.FC<ChatPanelProps> = ({ messages, selfAnonId, onSend }) => {
+const ChatPanel: React.FC<ChatPanelProps> = ({ messages, notices = [], selfAnonId, onSend }) => {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -81,20 +83,43 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ messages, selfAnonId, onSend }) =
     }
   };
 
-  const line = (m: NetChatMessage, i: number, fade = 1) => (
-    <div
-      key={`${m.anonId}-${m.ts}-${i}`}
-      style={{ marginBottom: '3px', opacity: fade, transition: 'opacity 0.8s ease' }}
-    >
-      <span style={{ fontWeight: 700, color: m.anonId === selfAnonId ? '#bfe0ff' : '#ffd479' }}>
-        {m.name}:
-      </span>{' '}
-      <span style={{ wordBreak: 'break-word' }}>{m.text}</span>
-    </div>
-  );
+  // Chat messages and system notices share one timeline.
+  type Entry =
+    | { kind: 'chat'; m: NetChatMessage; ts: number }
+    | { kind: 'notice'; key: string; text: string; ts: number };
+  const timeline: Entry[] = [
+    ...messages.map((m) => ({ kind: 'chat' as const, m, ts: m.ts })),
+    ...notices.map((n) => ({ kind: 'notice' as const, key: n.key, text: n.text, ts: n.ts })),
+  ].sort((a, b) => a.ts - b.ts);
+
+  const line = (e: Entry, i: number, fade = 1) =>
+    e.kind === 'notice' ? (
+      <div
+        key={e.key}
+        style={{
+          marginBottom: '3px',
+          opacity: fade,
+          transition: 'opacity 0.8s ease',
+          color: 'rgba(255,255,255,0.7)',
+          fontStyle: 'italic',
+        }}
+      >
+        {e.text}
+      </div>
+    ) : (
+      <div
+        key={`${e.m.anonId}-${e.m.ts}-${i}`}
+        style={{ marginBottom: '3px', opacity: fade, transition: 'opacity 0.8s ease' }}
+      >
+        <span style={{ fontWeight: 700, color: e.m.anonId === selfAnonId ? '#bfe0ff' : '#ffd479' }}>
+          {e.m.name}:
+        </span>{' '}
+        <span style={{ wordBreak: 'break-word' }}>{e.m.text}</span>
+      </div>
+    );
 
   const VISIBLE_MS = 8000;
-  const recent = messages.filter((m) => now - m.ts < VISIBLE_MS).slice(-4);
+  const recent = timeline.filter((e) => now - e.ts < VISIBLE_MS).slice(-4);
 
   return (
     <div
@@ -111,7 +136,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ messages, selfAnonId, onSend }) =
       }}
     >
       {!open &&
-        recent.map((m, i) => line(m, i, now - m.ts > VISIBLE_MS - 1500 ? 0.25 : 1))}
+        recent.map((e, i) => line(e, i, now - e.ts > VISIBLE_MS - 1500 ? 0.25 : 1))}
 
       {open && (
         <div
@@ -126,10 +151,10 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ messages, selfAnonId, onSend }) =
             ref={scrollRef}
             style={{ maxHeight: '160px', overflowY: 'auto', marginBottom: '6px' }}
           >
-            {messages.length === 0 ? (
+            {timeline.length === 0 ? (
               <div style={{ opacity: 0.5 }}>No messages yet.</div>
             ) : (
-              messages.map((m, i) => line(m, i))
+              timeline.map((e, i) => line(e, i))
             )}
           </div>
           <form onSubmit={handleSubmit}>

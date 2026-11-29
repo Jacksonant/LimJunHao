@@ -149,6 +149,38 @@ const NorthKorea: React.FC = () => {
 
   // Phase 4: text chat. Identity comes from the room presence self entry
   // (set by useRoom on join). Falls back to "Anon" before joining.
+  // "X joined / left the game" notices, shown in the chat area. Diffed from
+  // the presence list: when a tab closes, its presence drops right away.
+  const [roomNotices, setRoomNotices] = useState<
+    Array<{ key: string; text: string; ts: number }>
+  >([]);
+  const knownPlayersRef = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (room.status !== "joined") {
+      knownPlayersRef.current = null;
+      return;
+    }
+    const current = new Map(room.players.map((p) => [p.anonId, p.name]));
+    const known = knownPlayersRef.current;
+    knownPlayersRef.current = current;
+    if (!known) return; // first list after joining: everyone was already here
+    const now = Date.now();
+    const notes: Array<{ key: string; text: string; ts: number }> = [];
+    for (const [id, name] of current) {
+      if (!known.has(id) && id !== anonId) {
+        notes.push({ key: `join-${id}-${now}`, text: `${name} joined the game`, ts: now });
+      }
+    }
+    for (const [id, name] of known) {
+      if (!current.has(id) && id !== anonId) {
+        notes.push({ key: `left-${id}-${now}`, text: `${name} left the game`, ts: now });
+        // Remove their tank now instead of waiting for it to go stale.
+        stateChannel.remoteTanksRef.current.delete(id);
+      }
+    }
+    if (notes.length) setRoomNotices((prev) => [...prev, ...notes].slice(-20));
+  }, [room.players, room.status]); // re-diff only when the roster changes
+
   const chat = useChat({
     roomId: room.roomId,
     selfAnonId: anonId,
@@ -808,6 +840,7 @@ const NorthKorea: React.FC = () => {
         {isPlaying && room.status === "joined" && (
           <ChatPanel
             messages={chat.messages}
+            notices={roomNotices}
             selfAnonId={anonId}
             onSend={chat.send}
           />
