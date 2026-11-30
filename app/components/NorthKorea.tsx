@@ -584,9 +584,10 @@ const NorthKorea: React.FC = () => {
   return (
     <section ref={sectionRef} id="hero" className="tank-hero" style={{ height: "100vh", position: "relative" }}>
       {/* Mode selection → lobby (online) → play */}
-      {/* Touch: also after exiting an offline match. The canvas swallows
-          swipes, so without the menu on top the page could not scroll. */}
-      {(multiplayerMode === null || (isTouch && multiplayerMode === false)) && !isPlaying && (
+      {/* Also shown after exiting an offline match, so it can be replayed. On
+          touch screens it also keeps the page scrollable: the canvas below
+          swallows swipes. */}
+      {multiplayerMode !== true && !isPlaying && (
         <div
           style={{
             position: "absolute",
@@ -1179,6 +1180,8 @@ const NorthKorea: React.FC = () => {
             position: "absolute",
             inset: 0,
             zIndex: 100,
+            // Text only: the exit button and touch controls below stay usable.
+            pointerEvents: "none",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
