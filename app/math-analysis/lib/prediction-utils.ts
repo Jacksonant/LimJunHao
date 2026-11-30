@@ -70,11 +70,29 @@ export const filterPredictionsByDateRange = <T extends { draw_date: string }>(
   });
 };
 
-export const calculateSessionSummary = <T extends PredictionLike>(
+export interface PrizeRules {
+  payoutByMatch: Partial<Record<number, number>>;
+  bonusPayoutByMatch?: Partial<Record<number, number>>;
+  jackpotMatches: number[];
+  jackpotBonusMatches?: number[];
+}
+
+/** Prize for one ticket. `bonusHit` = the ticket holds one of the draw's bonus balls. */
+export const prizeFor = (
+  matches: number,
+  bonusHit: boolean | undefined,
+  rules: PrizeRules
+): { jackpot: boolean; amount: number } => {
+  if (bonusHit && rules.jackpotBonusMatches?.includes(matches)) return { jackpot: true, amount: 0 };
+  if (rules.jackpotMatches.includes(matches)) return { jackpot: true, amount: 0 };
+  const bonusAmount = bonusHit ? rules.bonusPayoutByMatch?.[matches] : undefined;
+  return { jackpot: false, amount: bonusAmount ?? rules.payoutByMatch[matches] ?? 0 };
+};
+
+export const calculateSessionSummary = <T extends PredictionLike & { bonusHit?: boolean }>(
   predictions: T[],
   sessionCostRM: number,
-  payoutByMatch: Partial<Record<number, number>>,
-  jackpotMatches = 6
+  rules: PrizeRules
 ): SessionSummary => {
   const totalSessions = predictions.length;
   const totalCost = totalSessions * sessionCostRM;
@@ -82,11 +100,9 @@ export const calculateSessionSummary = <T extends PredictionLike>(
   let jackpotWins = 0;
 
   for (const pred of predictions) {
-    if (pred.matches === jackpotMatches) {
-      jackpotWins += 1;
-    } else {
-      totalWinnings += payoutByMatch[pred.matches] || 0;
-    }
+    const prize = prizeFor(pred.matches, pred.bonusHit, rules);
+    if (prize.jackpot) jackpotWins += 1;
+    else totalWinnings += prize.amount;
   }
 
   return {

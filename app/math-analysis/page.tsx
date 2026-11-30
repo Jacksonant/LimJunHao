@@ -3,13 +3,15 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { CountUp } from 'countup.js';
 import Cursor from '../components/Cursor';
-import { DEFAULT_LOTTERY_ID, LOTTERY_CONFIGS, getLotteryConfig } from '@/lib/lotteryConfig';
+import { DEFAULT_LOTTERY_ID, LOTTERY_CONFIGS, LotteryId, getLotteryConfig } from '@/lib/lotteryConfig';
 import {
   calculateSessionSummary,
   filterPredictionsByDateRange,
   getPredictionDateBounds,
+  prizeFor,
   sortPredictionsByDrawDateDesc,
 } from './lib/prediction-utils';
+import FourDView from './components/FourDView';
 
 interface DrawData {
   draw_date: string;
@@ -24,6 +26,8 @@ interface DrawPrediction {
   matches: number;
   accuracy: number;
   method: string;
+  bonus?: number[];
+  bonusHit?: boolean;
 }
 
 /**
@@ -84,7 +88,7 @@ const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
 };
 
 export default function AnalysisPage() {
-  const [activeTab, setActiveTab] = useState(DEFAULT_LOTTERY_ID);
+  const [activeTab, setActiveTab] = useState<LotteryId>(DEFAULT_LOTTERY_ID);
   const [data, setData] = useState<DrawData[]>([]);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
@@ -230,10 +234,14 @@ export default function AnalysisPage() {
   };
 
   useEffect(() => {
-    loadAndAnalyze();
+    if (getLotteryConfig(activeTab).kind === 'lotto') loadAndAnalyze();
   }, [activeTab]);
 
-  if (loading) {
+  const activeLotteryConfig = getLotteryConfig(activeTab);
+  const lottoConfig = activeLotteryConfig.kind === 'lotto' ? activeLotteryConfig : null;
+  const picks = lottoConfig?.picks ?? 6;
+
+  if (loading && lottoConfig) {
     return (
       <>
         <Cursor />
@@ -257,7 +265,6 @@ export default function AnalysisPage() {
     backtestResult?.drawsTested ??
     backtestResult?.predictions?.length ??
     0;
-  const activeLotteryConfig = getLotteryConfig(activeTab);
   const sortedPredictionResults = sortPredictionsByDrawDateDesc(backtestResult?.predictions ?? []);
   const predictionDateBounds = getPredictionDateBounds(sortedPredictionResults);
   const filteredPredictionResults = filterPredictionsByDateRange(sortedPredictionResults, dateFrom, dateTo);
@@ -266,11 +273,9 @@ export default function AnalysisPage() {
     ? filteredPredictionResults
     : filteredPredictionResults.slice(0, 20);
 
-  const sessionSummary = calculateSessionSummary(
-    filteredPredictionResults,
-    activeLotteryConfig.sessionCostRM,
-    activeLotteryConfig.payoutByMatch
-  );
+  const sessionSummary = lottoConfig
+    ? calculateSessionSummary(filteredPredictionResults, lottoConfig.sessionCostRM, lottoConfig)
+    : null;
 
   return (
     <>
@@ -279,25 +284,26 @@ export default function AnalysisPage() {
         <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
           <h1 style={{ fontSize: '36px', fontWeight: 'bold', color: '#fff', marginBottom: '24px' }}>
             Lottery Analysis & Predictions
-            {isLoadingMore && (
+            {lottoConfig && isLoadingMore && (
               <span style={{ fontSize: '16px', color: '#3b82f6', marginLeft: '16px' }}>
                 Loading more data... ({data.length}/{totalCount})
               </span>
             )}
-            {isAnalyzing && (
+            {lottoConfig && isAnalyzing && (
               <span style={{ fontSize: '16px', color: '#f59e0b', marginLeft: '16px' }}>
                 Analyzing...
               </span>
             )}
           </h1>
 
-          <div style={{ display: 'flex', gap: '8px', marginBottom: '32px', borderBottom: '2px solid #374151' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '32px', borderBottom: '2px solid #374151' }}>
             {LOTTERY_CONFIGS.map((type) => (
               <button
                 key={type.id}
                 onClick={() => setActiveTab(type.id)}
                 style={{
-                  padding: '12px 24px',
+                  padding: '12px 20px',
+                  borderRadius: '8px 8px 0 0',
                   backgroundColor: activeTab === type.id ? '#3b82f6' : 'transparent',
                   color: '#fff',
                   border: 'none',
@@ -311,7 +317,9 @@ export default function AnalysisPage() {
             ))}
           </div>
 
-          {data.length === 0 ? (
+          {activeLotteryConfig.kind === '4d' ? (
+            <FourDView config={activeLotteryConfig} />
+          ) : !sessionSummary ? null : data.length === 0 ? (
             <div style={{ color: '#9ca3af', textAlign: 'center', padding: '40px' }}>Loading data...</div>
           ) : (
             <>
@@ -357,7 +365,7 @@ export default function AnalysisPage() {
                             decimals={2}
                             duration={0.8}
                           />{' '}
-                          / 6
+                          / {picks}
                         </div>
                       </div>
 
@@ -473,7 +481,7 @@ export default function AnalysisPage() {
                       </div>
                       <div style={{ backgroundColor: '#374151', borderRadius: '8px', padding: '12px' }}>
                         <div style={{ color: '#9ca3af', fontSize: '12px' }}>
-                          Total Cost (RM{activeLotteryConfig.sessionCostRM}/session)
+                          Total Cost (RM{activeLotteryConfig.sessionCostRM}/ticket)
                         </div>
                         <div style={{ color: '#fff', fontSize: '22px', fontWeight: 'bold', marginTop: '6px' }}>
                           RM{sessionSummary.totalCost.toLocaleString()}
@@ -572,7 +580,10 @@ export default function AnalysisPage() {
                                       fontWeight: 'bold',
                                     }}
                                   >
-                                    {pred.matches} / 6
+                                    {pred.matches} / {picks}
+                                    {pred.bonusHit && (
+                                      <span style={{ color: '#fbbf24', fontSize: '12px', marginLeft: '4px' }}>+B</span>
+                                    )}
                                   </span>
                                 </td>
                                 <td style={{ padding: '12px', textAlign: 'center' }}>
@@ -597,9 +608,12 @@ export default function AnalysisPage() {
                                       fontWeight: 'bold',
                                     }}
                                   >
-                                    {pred.matches === 6
-                                      ? 'Jackpot'
-                                      : `RM${(activeLotteryConfig.payoutByMatch[pred.matches] || 0).toLocaleString()}`}
+                                    {(() => {
+                                      const prize = lottoConfig
+                                        ? prizeFor(pred.matches, pred.bonusHit, lottoConfig)
+                                        : { jackpot: false, amount: 0 };
+                                      return prize.jackpot ? 'Jackpot' : `RM${prize.amount.toLocaleString()}`;
+                                    })()}
                                   </span>
                                 </td>
                               </tr>

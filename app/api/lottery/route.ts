@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { DEFAULT_LOTTERY_ID, getLotteryConfig } from '@/lib/lotteryConfig';
+import { DEFAULT_LOTTERY_ID, getLottoConfig } from '@/lib/lotteryConfig';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   const type = searchParams.get('type') || DEFAULT_LOTTERY_ID;
   const page = parseInt(searchParams.get('page') || '0');
   const pageSize = 1000;
-  const tableName = getLotteryConfig(type).tableName;
+  const tableName = getLottoConfig(type).tableName;
 
   try {
     const { count } = await supabase

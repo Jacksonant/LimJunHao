@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { DEFAULT_LOTTERY_ID, getLotteryConfig } from '@/lib/lotteryConfig';
+import { DEFAULT_LOTTERY_ID, getLottoConfig } from '@/lib/lotteryConfig';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -11,6 +11,7 @@ interface DrawData {
   draw_date: string; // date string from Supabase
   numbers: number[];
   special: number | null;
+  bonus?: number[] | null;
 }
 
 type AnalysisResult = {
@@ -18,20 +19,30 @@ type AnalysisResult = {
   hotNumbers: number[];
   coldNumbers: number[];
   evenOddRatio: { even: number; odd: number };
-  rangeDistribution: Record<'1-10' | '11-20' | '21-30' | '31-40' | '41-50' | '51-58', number>;
+  rangeDistribution: Record<string, number>;
   consecutivePairs: Record<string, number>;
   sumAverage: number;
   gapAnalysis: Record<number, number[]>;
 };
 
-const analyzeData = (data: DrawData[]): AnalysisResult => {
+// Buckets of ten: 1-10, 11-20, ... up to the game's range.
+const rangeBuckets = (range: number) => {
+  const labels: string[] = [];
+  for (let lo = 1; lo <= range; lo += 10) labels.push(`${lo}-${Math.min(lo + 9, range)}`);
+  return labels;
+};
+
+const analyzeData = (data: DrawData[], range: number): AnalysisResult => {
+  const bucketLabels = rangeBuckets(range);
+  const emptyBuckets = () => Object.fromEntries(bucketLabels.map((l) => [l, 0])) as Record<string, number>;
+
   if (!data || data.length === 0) {
     return {
       frequency: {},
       hotNumbers: [],
       coldNumbers: [],
       evenOddRatio: { even: 0, odd: 0 },
-      rangeDistribution: { '1-10': 0, '11-20': 0, '21-30': 0, '31-40': 0, '41-50': 0, '51-58': 0 },
+      rangeDistribution: emptyBuckets(),
       consecutivePairs: {},
       sumAverage: 0,
       gapAnalysis: {},
@@ -46,14 +57,7 @@ const analyzeData = (data: DrawData[]): AnalysisResult => {
   let evenCount = 0;
   let oddCount = 0;
 
-  const rangeDistribution: AnalysisResult['rangeDistribution'] = {
-    '1-10': 0,
-    '11-20': 0,
-    '21-30': 0,
-    '31-40': 0,
-    '41-50': 0,
-    '51-58': 0,
-  };
+  const rangeDistribution = emptyBuckets();
 
   const consecutivePairs: Record<string, number> = {};
 
@@ -76,12 +80,8 @@ const analyzeData = (data: DrawData[]): AnalysisResult => {
       if ((num & 1) === 0) evenCount++;
       else oddCount++;
 
-      if (num <= 10) rangeDistribution['1-10']++;
-      else if (num <= 20) rangeDistribution['11-20']++;
-      else if (num <= 30) rangeDistribution['21-30']++;
-      else if (num <= 40) rangeDistribution['31-40']++;
-      else if (num <= 50) rangeDistribution['41-50']++;
-      else rangeDistribution['51-58']++;
+      const bucket = bucketLabels[Math.min(Math.floor((num - 1) / 10), bucketLabels.length - 1)];
+      if (bucket) rangeDistribution[bucket]++;
 
       if (idx < nums.length - 1 && nums[idx + 1] === num + 1) {
         const pair = `${num}-${num + 1}`;
@@ -531,6 +531,8 @@ export const runBacktestOptimized = (
     matches: number;
     accuracy: number;
     method: string;
+    bonus?: number[];
+    bonusHit?: boolean;
   };
 
   const predictions: Pred[] = [];
@@ -923,6 +925,10 @@ export const runBacktestOptimized = (
     // evaluate
     const matches = countPositionalMatches(target.numbers, bestTicket);
 
+    // Bonus balls are not positional: the ticket just has to contain one.
+    const bonus = target.bonus ?? [];
+    const bonusHit = bonus.some((b) => bestTicket.includes(b));
+
     predictions.push({
       draw_date: target.draw_date,
       actual: target.numbers,
@@ -930,6 +936,7 @@ export const runBacktestOptimized = (
       matches,
       accuracy: (matches / picks) * 100,
       method: 'Adaptive Blend + Follow Matrix + Pair Synergy + Calibrated Shape',
+      ...(bonus.length ? { bonus, bonusHit } : {}),
     });
 
     // Update component performance EMAs with realized draw (walk-forward)
@@ -970,11 +977,12 @@ export const runBacktestOptimized = (
  * Critical change: pageSize must be <= server cap (commonly 1000),
  * otherwise the "pageData.length < pageSize" break triggers too early.
  */
-async function fetchAllDrawsKeyset(tableName: string): Promise<DrawData[]> {
+async function fetchAllDrawsKeyset(tableName: string, withBonus: boolean): Promise<DrawData[]> {
   const allData: DrawData[] = [];
 
   // ✅ MUST be <= server response cap (often 1000)
   const pageSize = 1000;
+  const columns: string = withBonus ? 'id,draw_date,numbers,special,bonus' : 'id,draw_date,numbers,special';
 
   let lastDate: string | null = null;
   let lastId: number | null = null;
@@ -982,7 +990,7 @@ async function fetchAllDrawsKeyset(tableName: string): Promise<DrawData[]> {
   while (true) {
     let q = supabase
       .from(tableName)
-      .select('id,draw_date,numbers,special')
+      .select(columns)
       .order('draw_date', { ascending: true })
       .order('id', { ascending: true })
       .limit(pageSize);
@@ -996,9 +1004,9 @@ async function fetchAllDrawsKeyset(tableName: string): Promise<DrawData[]> {
 
     if (!pageData || pageData.length === 0) break;
 
-    allData.push(...(pageData as DrawData[]));
+    allData.push(...(pageData as unknown as DrawData[]));
 
-    const last = pageData[pageData.length - 1] as DrawData;
+    const last = pageData[pageData.length - 1] as unknown as DrawData;
     lastDate = last.draw_date;
     lastId = last.id;
 
@@ -1012,14 +1020,14 @@ async function fetchAllDrawsKeyset(tableName: string): Promise<DrawData[]> {
 export async function POST(request: Request) {
   try {
     const { type } = await request.json();
-    const lotteryConfig = getLotteryConfig(type || DEFAULT_LOTTERY_ID);
-    const { tableName, range, picks } = lotteryConfig;
+    const lotteryConfig = getLottoConfig(type || DEFAULT_LOTTERY_ID);
+    const { tableName, range, picks, bonusCount } = lotteryConfig;
 
-    const allData = await fetchAllDrawsKeyset(tableName);
+    const allData = await fetchAllDrawsKeyset(tableName, bonusCount > 0);
 
     console.log(`Fetched ${allData.length} draws for analysis`);
 
-    const analysis = analyzeData(allData);
+    const analysis = analyzeData(allData, range);
     const backtest = allData.length > 20 ? runBacktestOptimized(allData, range, picks) : null;
 
     return NextResponse.json({
