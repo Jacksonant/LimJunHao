@@ -105,6 +105,7 @@ export default function FloatingChatbot() {
         {/* Chat Window */}
         {isOpen && (
           <div
+            className="chatbot-window"
             style={{
               background: "rgba(255, 255, 255, 0.95)",
               backdropFilter: "blur(20px)",
@@ -451,6 +452,8 @@ export default function FloatingChatbot() {
         {/* Floating Button */}
         <button
           onClick={() => setIsOpen(!isOpen)}
+          className="chatbot-button hover:scale-110 transition-transform"
+          aria-label={isOpen ? "Close AI chat" : "Open AI chat"}
           style={{
             width: "78px",
             height: "78px",
@@ -467,7 +470,6 @@ export default function FloatingChatbot() {
             boxShadow: "0 8px 24px rgba(196, 0, 0, 0.4)",
             animation: "pulse 2s infinite",
           }}
-          className="hover:scale-110 transition-transform"
         >
           AI
           <svg

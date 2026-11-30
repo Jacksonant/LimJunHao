@@ -77,7 +77,9 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
       <div
         style={{
           width: 'min(520px, 92vw)',
-          padding: '2rem',
+          maxHeight: '100%',
+          overflowY: 'auto',
+          padding: 'clamp(1rem, 4vw, 2rem)',
           borderRadius: '12px',
           background: 'rgba(20,20,20,0.92)',
           border: '1px solid rgba(255,255,255,0.12)',

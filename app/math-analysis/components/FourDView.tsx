@@ -215,7 +215,7 @@ export default function FourDView({ config }: { config: FourDConfig }) {
   return (
     <>
       {/* Latest draw */}
-      <div style={card}>
+      <div className="ma-card" style={card}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
           <h2 style={{ ...h2, marginBottom: 0 }}>Latest Draw</h2>
           <span style={muted}>
@@ -223,7 +223,7 @@ export default function FourDView({ config }: { config: FourDConfig }) {
             {latest.draw_no ? ` · #${latest.draw_no}` : ''}
           </span>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+        <div className="ma-prizes" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', marginBottom: '16px' }}>
           {(['first_prize', 'second_prize', 'third_prize'] as const).map((key, i) => (
             <div key={key} style={{ ...tile, textAlign: 'center' }}>
               <div style={muted}>{['1st Prize', '2nd Prize', '3rd Prize'][i]}</div>
@@ -231,7 +231,7 @@ export default function FourDView({ config }: { config: FourDConfig }) {
             </div>
           ))}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '12px' }}>
           {(['special', 'consolation'] as const).map((key) => (
             <div key={key} style={tile}>
               <div style={{ ...muted, marginBottom: '8px' }}>{key === 'special' ? 'Special' : 'Consolation'}</div>
@@ -247,7 +247,7 @@ export default function FourDView({ config }: { config: FourDConfig }) {
 
       {/* Backtest */}
       {bt && (
-        <div style={card}>
+        <div className="ma-card" style={card}>
           <h2 style={h2}>Strategy Backtest (RM1 Big bet per draw)</h2>
           <div style={{ ...muted, marginBottom: '16px' }}>
             Walk-forward over {data.totalDraws - bt.warmup} draws (first {bt.warmup} used as warm-up). A fixed number wins
@@ -281,7 +281,7 @@ export default function FourDView({ config }: { config: FourDConfig }) {
             ))}
           </div>
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+            <table className="ma-stack" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
               <thead>
                 <tr style={{ borderBottom: '2px solid #374151' }}>
                   <th style={th}>Date</th>
@@ -293,10 +293,10 @@ export default function FourDView({ config }: { config: FourDConfig }) {
               <tbody>
                 {bt.recent.map((r) => (
                   <tr key={r.draw_date} style={{ borderBottom: '1px solid #374151' }}>
-                    <td style={td}>{r.draw_date}</td>
-                    <td style={td}><PickCell value={r.hot} tier={r.hotTier} /></td>
-                    <td style={td}><PickCell value={r.overdue} tier={r.overdueTier} /></td>
-                    <td style={td}><PickCell value={r.random} tier={r.randomTier} /></td>
+                    <td className="ma-stack-head" style={td}>{r.draw_date}</td>
+                    <td data-label="Hot" style={td}><PickCell value={r.hot} tier={r.hotTier} /></td>
+                    <td data-label="Overdue" style={td}><PickCell value={r.overdue} tier={r.overdueTier} /></td>
+                    <td data-label="Random" style={td}><PickCell value={r.random} tier={r.randomTier} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -306,7 +306,7 @@ export default function FourDView({ config }: { config: FourDConfig }) {
       )}
 
       {/* Number lookup */}
-      <div style={card}>
+      <div className="ma-card" style={card}>
         <h2 style={h2}>Check a Number</h2>
         <form onSubmit={runLookup} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
           <input
@@ -354,7 +354,7 @@ export default function FourDView({ config }: { config: FourDConfig }) {
       </div>
 
       {/* Frequency */}
-      <div style={card}>
+      <div className="ma-card" style={card}>
         <h2 style={h2}>Most Drawn Numbers</h2>
         <div style={{ ...muted, marginBottom: '12px' }}>
           Any prize, {data.firstDate} to {data.lastDate}. Each number is expected about{' '}
@@ -370,16 +370,16 @@ export default function FourDView({ config }: { config: FourDConfig }) {
         </div>
       </div>
 
-      <div style={{ ...card, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+      <div className="ma-card" style={{ ...card, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: '16px' }}>
         <DigitHeatmap title="Digit frequency by position (all 23 prizes)" rows={data.digitByPosition} />
         <DigitHeatmap title="Digit frequency by position (1st prize only)" rows={data.firstPrizeDigits} />
       </div>
 
       {/* Recent draws */}
-      <div style={card}>
+      <div className="ma-card" style={card}>
         <h2 style={h2}>Recent Draws</h2>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+          <table className="ma-stack" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
             <thead>
               <tr style={{ borderBottom: '2px solid #374151' }}>
                 <th style={th}>Date</th>
@@ -392,11 +392,11 @@ export default function FourDView({ config }: { config: FourDConfig }) {
             <tbody>
               {data.latest.map((d) => (
                 <tr key={d.draw_date} style={{ borderBottom: '1px solid #374151' }}>
-                  <td style={td}>{d.draw_date}</td>
-                  <td style={{ ...td, ...mono, color: '#fff', fontWeight: 'bold' }}>{d.first_prize}</td>
-                  <td style={{ ...td, ...mono }}>{d.second_prize}</td>
-                  <td style={{ ...td, ...mono }}>{d.third_prize}</td>
-                  <td style={{ ...td, ...mono, fontSize: '12px', color: '#9ca3af' }}>{d.special.join(' ')}</td>
+                  <td className="ma-stack-head" style={td}>{d.draw_date}</td>
+                  <td data-label="1st" style={{ ...td, ...mono, color: '#fff', fontWeight: 'bold' }}>{d.first_prize}</td>
+                  <td data-label="2nd" style={{ ...td, ...mono }}>{d.second_prize}</td>
+                  <td data-label="3rd" style={{ ...td, ...mono }}>{d.third_prize}</td>
+                  <td data-label="Special" className="ma-stack-wide" style={{ ...td, ...mono, fontSize: '12px', color: '#9ca3af' }}>{d.special.join(' ')}</td>
                 </tr>
               ))}
             </tbody>

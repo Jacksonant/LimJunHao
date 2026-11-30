@@ -123,6 +123,7 @@ const ChatPanel: React.FC<ChatPanelProps> = ({ messages, notices = [], selfAnonI
 
   return (
     <div
+      className="tank-chat"
       style={{
         position: 'absolute',
         bottom: '64px',

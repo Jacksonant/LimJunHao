@@ -402,7 +402,11 @@ function computeHeroes(
   fovRad: number, aspect: number,
 ): Heroes {
   const F_gm   = 0.55;   // geometric-mean silhouette fills 55 % of viewport H
-  const F_hMax = 0.85;   // never let horizontal fill exceed 85 %
+  // Never let horizontal fill exceed 85 % (77 % on portrait phones, where
+  // width is the tight axis and the near end of the hull, magnified by
+  // perspective, otherwise runs off both edges).
+  const phone = aspect < 1 && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  const F_hMax = phone ? 0.77 : 0.85;
   const solve = (az: number, el: number) =>
     solveHeroRadius(az, el, L_x, L_y, L_z, fovRad, aspect, F_gm, F_hMax);
 

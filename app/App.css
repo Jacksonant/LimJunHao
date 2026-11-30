@@ -295,3 +295,263 @@ body.show-native-cursor * {
     display: none;
   }
 }
+
+/* ── Phones ─────────────────────────────────────────────────────────── */
+@media (max-width: 640px) {
+  /* Home: the right-edge section list would sit on top of the content. */
+  .section-nav {
+    display: none !important;
+  }
+
+  /* Home: shorter phase bar so it clears the chat button. */
+  .lux-phase-bar {
+    --lux-phase-bar-w: 140px;
+    left: 16px !important;
+    transform: none !important;
+  }
+
+  /* Chat: smaller button; the open window spans the screen above it. */
+  .floating-chatbot {
+    right: 16px !important;
+    bottom: 16px !important;
+  }
+  .chatbot-button {
+    width: 56px !important;
+    height: 56px !important;
+    font-size: 0.85rem;
+  }
+  .chatbot-button svg {
+    width: 20px;
+    height: 20px;
+  }
+  .chatbot-window {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 84px;
+    width: auto !important;
+    max-width: none !important;
+    height: min(580px, calc(100dvh - 108px)) !important;
+  }
+
+  /* iOS zooms the page when a focused field is under 16px. */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  /* Lottery analysis page */
+  .ma-page {
+    padding: 24px 12px 96px !important;
+  }
+  .ma-title {
+    font-size: 26px !important;
+    line-height: 1.25;
+    margin-bottom: 16px !important;
+  }
+  .ma-card {
+    padding: 16px !important;
+    margin-bottom: 16px !important;
+  }
+  .ma-card h2 {
+    font-size: 20px !important;
+  }
+  .ma-card input[type='date'] {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* One swipeable row of tabs, running to the screen edges. */
+  .ma-tabs {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    margin: 0 -12px 16px !important;
+    padding: 0 12px;
+    gap: 4px !important;
+    scrollbar-width: none;
+  }
+  .ma-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ma-tabs button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 12px 14px !important;
+    font-size: 15px !important;
+  }
+
+  /* Tables become one block per row: date on top, labelled values below. */
+  .ma-stack,
+  .ma-stack tbody {
+    display: block;
+  }
+  .ma-stack thead {
+    display: none;
+  }
+  .ma-stack tr {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px 12px;
+    padding: 12px 0;
+  }
+  .ma-stack td {
+    display: block;
+    padding: 0 !important;
+    text-align: left !important;
+    min-width: 0;
+  }
+  .ma-stack td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    color: #9ca3af;
+    font: 400 12px/1.3 system-ui, sans-serif;
+    letter-spacing: 0;
+  }
+  .ma-stack .ma-stack-head,
+  .ma-stack .ma-stack-wide,
+  .ma-stack td:has(.ma-balls) {
+    grid-column: 1 / -1;
+  }
+  .ma-stack .ma-stack-head {
+    font-weight: 600;
+  }
+  .ma-balls {
+    flex-wrap: wrap;
+  }
+
+  /* 4D: the three top prizes side by side. */
+  .ma-prizes {
+    grid-template-columns: repeat(3, 1fr) !important;
+  }
+  .ma-prizes > div {
+    padding: 16px 8px !important;
+  }
+  .ma-prizes > div > div:last-child {
+    font-size: clamp(24px, 7vw, 32px) !important;
+  }
+}
+
+/* ── Tank game on touch screens ─────────────────────────────────────── */
+.touch-controls {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  /* The visible height, so the controls stay above the browser toolbar. */
+  .tank-hero,
+  .tank-hero-stage {
+    height: 100svh !important;
+  }
+
+  .touch-controls {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 21;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 0 16px calc(20px + env(safe-area-inset-bottom));
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .touch-joystick,
+  .touch-button {
+    pointer-events: auto;
+    touch-action: none;
+    background: rgba(0, 0, 0, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #fff;
+  }
+  .touch-joystick {
+    position: relative;
+    border-radius: 50%;
+  }
+  .touch-knob {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+  }
+  .touch-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .touch-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    pointer-events: none;
+  }
+  .touch-button {
+    width: 64px;
+    height: 64px;
+    padding: 0;
+    border-radius: 50%;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .touch-button.touch-primary {
+    width: 80px;
+    height: 80px;
+    background: rgba(196, 0, 0, 0.75);
+  }
+  .touch-button.touch-small {
+    width: 48px;
+    height: 48px;
+    font-size: 12px;
+  }
+  .touch-button:active {
+    background: rgba(255, 255, 255, 0.35);
+  }
+
+  /* HUD: your health moves under the enemy bar, clear of the controls. */
+  .tank-enemy-health {
+    left: 152px !important;
+    right: 72px;
+    width: auto !important;
+    transform: none !important;
+  }
+  .tank-health {
+    top: 56px;
+    bottom: auto !important;
+    left: 152px !important;
+    right: 72px;
+    transform: none !important;
+  }
+  .tank-health > div {
+    flex: 1;
+    width: auto !important;
+  }
+  .tank-key-hints {
+    display: none;
+  }
+  .tank-exit {
+    width: 44px !important;
+    height: 44px !important;
+    line-height: 44px !important;
+  }
+  .tank-chat {
+    bottom: 220px !important;
+    max-width: calc(100vw - 32px);
+  }
+  .tank-voice {
+    bottom: 180px !important;
+  }
+}
+
+/* Short touch screens (a phone held sideways): keep the chat window on screen. */
+@media (hover: none) and (pointer: coarse) and (max-height: 628px) {
+  .chatbot-window {
+    max-height: calc(100dvh - 48px);
+  }
+}

@@ -48,6 +48,7 @@ const VoicePanel: React.FC<VoicePanelProps> = ({ voice, bottomOffset = 50 }) => 
 
   return (
     <div
+      className="tank-voice"
       style={{
         position: 'absolute',
         bottom: `${bottomOffset}px`,

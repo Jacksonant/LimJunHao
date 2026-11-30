@@ -237,6 +237,18 @@ export default function AnalysisPage() {
     if (getLotteryConfig(activeTab).kind === 'lotto') loadAndAnalyze();
   }, [activeTab]);
 
+  // Phones: the tabs are one swipeable row, and it remounts while a game
+  // loads. Bring the active tab back into view.
+  const activeTabRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const tab = activeTabRef.current;
+    const strip = tab?.parentElement;
+    if (!tab || !strip) return;
+    const t = tab.getBoundingClientRect();
+    const s = strip.getBoundingClientRect();
+    strip.scrollLeft += t.left + t.width / 2 - (s.left + s.width / 2);
+  }, [activeTab, loading]);
+
   const activeLotteryConfig = getLotteryConfig(activeTab);
   const lottoConfig = activeLotteryConfig.kind === 'lotto' ? activeLotteryConfig : null;
   const picks = lottoConfig?.picks ?? 6;
@@ -280,9 +292,9 @@ export default function AnalysisPage() {
   return (
     <>
       <Cursor />
-      <div style={{ minHeight: '100vh', backgroundColor: '#111827', padding: '40px 20px' }}>
+      <div className="ma-page" style={{ minHeight: '100vh', backgroundColor: '#111827', padding: '40px 20px' }}>
         <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
-          <h1 style={{ fontSize: '36px', fontWeight: 'bold', color: '#fff', marginBottom: '24px' }}>
+          <h1 className="ma-title" style={{ fontSize: '36px', fontWeight: 'bold', color: '#fff', marginBottom: '24px' }}>
             Lottery Analysis & Predictions
             {lottoConfig && isLoadingMore && (
               <span style={{ fontSize: '16px', color: '#3b82f6', marginLeft: '16px' }}>
@@ -296,10 +308,11 @@ export default function AnalysisPage() {
             )}
           </h1>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '32px', borderBottom: '2px solid #374151' }}>
+          <div className="ma-tabs" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '32px', borderBottom: '2px solid #374151' }}>
             {LOTTERY_CONFIGS.map((type) => (
               <button
                 key={type.id}
+                ref={activeTab === type.id ? activeTabRef : undefined}
                 onClick={() => setActiveTab(type.id)}
                 style={{
                   padding: '12px 20px',
@@ -325,7 +338,7 @@ export default function AnalysisPage() {
             <>
               {/* ✅ FIX: explicit analyzing placeholder */}
               {!backtestResult && (
-                <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
+                <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
                   <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>
                     Model Performance
                   </h2>
@@ -337,7 +350,7 @@ export default function AnalysisPage() {
 
               {backtestResult && (
                 <>
-                  <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
+                  <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
                     <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>
                       Model Performance
                     </h2>
@@ -393,8 +406,8 @@ export default function AnalysisPage() {
                     </div>
                   </div>
 
-                  <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                       <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff' }}>
                         Prediction Results ({sessionSummary.totalSessions} filtered / {drawsTested} total)
                       </h2>
@@ -512,7 +525,7 @@ export default function AnalysisPage() {
                     </div>
 
                     <div style={{ overflowX: 'auto' }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                      <table className="ma-stack" style={{ width: '100%', borderCollapse: 'collapse' }}>
                         <thead>
                           <tr style={{ borderBottom: '2px solid #374151' }}>
                             <th style={{ padding: '12px', textAlign: 'left', color: '#9ca3af' }}>Date</th>
@@ -526,9 +539,9 @@ export default function AnalysisPage() {
                         <tbody>
                           {displayedPredictionResults.map((pred, idx) => (
                               <tr key={idx} style={{ borderBottom: '1px solid #374151' }}>
-                                <td style={{ padding: '12px', color: '#d1d5db' }}>{pred.draw_date}</td>
-                                <td style={{ padding: '12px' }}>
-                                  <div style={{ display: 'flex', gap: '4px' }}>
+                                <td className="ma-stack-head" style={{ padding: '12px', color: '#d1d5db' }}>{pred.draw_date}</td>
+                                <td data-label="Predicted" style={{ padding: '12px' }}>
+                                  <div className="ma-balls" style={{ display: 'flex', gap: '4px' }}>
                                     {pred.predicted.map((num) => (
                                       <span
                                         key={num}
@@ -550,8 +563,8 @@ export default function AnalysisPage() {
                                     ))}
                                   </div>
                                 </td>
-                                <td style={{ padding: '12px' }}>
-                                  <div style={{ display: 'flex', gap: '4px' }}>
+                                <td data-label="Actual" style={{ padding: '12px' }}>
+                                  <div className="ma-balls" style={{ display: 'flex', gap: '4px' }}>
                                     {pred.actual.map((num) => (
                                       <span
                                         key={num}
@@ -573,7 +586,7 @@ export default function AnalysisPage() {
                                     ))}
                                   </div>
                                 </td>
-                                <td style={{ padding: '12px', textAlign: 'center' }}>
+                                <td data-label="Matches" style={{ padding: '12px', textAlign: 'center' }}>
                                   <span
                                     style={{
                                       color: pred.matches >= 3 ? '#10b981' : '#9ca3af',
@@ -586,7 +599,7 @@ export default function AnalysisPage() {
                                     )}
                                   </span>
                                 </td>
-                                <td style={{ padding: '12px', textAlign: 'center' }}>
+                                <td data-label="Accuracy" style={{ padding: '12px', textAlign: 'center' }}>
                                   <span
                                     style={{
                                       color:
@@ -601,7 +614,7 @@ export default function AnalysisPage() {
                                     {pred.accuracy.toFixed(1)}%
                                   </span>
                                 </td>
-                                <td style={{ padding: '12px', textAlign: 'center' }}>
+                                <td data-label="Prize" style={{ padding: '12px', textAlign: 'center' }}>
                                   <span
                                     style={{
                                       color: pred.matches >= 3 ? '#10b981' : '#9ca3af',
@@ -630,9 +643,9 @@ export default function AnalysisPage() {
               {analysis && (
                  <>
                   {/* All Even/Odd Draws Section */}
-                  <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
+                  <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
                     <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>Special Patterns</h2>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '16px' }}>
                       <div style={{ backgroundColor: '#374151', borderRadius: '8px', padding: '16px' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                           <h3 style={{ fontSize: '16px', fontWeight: 'bold', color: '#fbbf24' }}>All Even Draws</h3>
@@ -707,8 +720,8 @@ export default function AnalysisPage() {
                   </div>
 
                   {/* Similar Draws Section */}
-                  <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                  <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                       <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff' }}>Similar Draw Patterns</h2>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -855,9 +868,9 @@ export default function AnalysisPage() {
                     </div>
                   </div>
 
-                  <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
+                  <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
                     <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>Hot & Cold Numbers</h2>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '24px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '24px' }}>
                       <div>
                         <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#fff', marginBottom: '12px' }}>Hot Numbers</h3>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
@@ -911,7 +924,7 @@ export default function AnalysisPage() {
                     </div>
                   </div>
 
-                  <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
+                  <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
                     <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>Range Distribution</h2>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '16px' }}>
                       {Object.entries(analysis.rangeDistribution).map(([range, count]) => {
@@ -928,7 +941,7 @@ export default function AnalysisPage() {
                     </div>
                   </div>
 
-                  <div style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px' }}>
+                  <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px' }}>
                     <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>
                       Statistical Analysis
                     </h2>

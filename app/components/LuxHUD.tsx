@@ -230,6 +230,7 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
 
       {/* Bottom-centre phase bar — click segments to jump */}
       <div
+        className="lux-phase-bar"
         style={{
           position: 'absolute',
           bottom: '4.2vh',
@@ -265,7 +266,7 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
             <div
               ref={(el) => { segmentsRef.current[i] = el; }}
               style={{
-                width: `${Math.round((phase.t1 - phase.t0) * 200)}px`,
+                width: `calc(${(phase.t1 - phase.t0).toFixed(3)} * var(--lux-phase-bar-w, 200px))`,
                 height: '2px',
                 background: 'rgba(248, 250, 252, 0.5)',
                 borderRadius: '2px',

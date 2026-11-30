@@ -74,7 +74,17 @@ const IntroTransition: React.FC = () => {
   const indexNumRef    = useRef<HTMLSpanElement>(null);
   const letterRefs     = useRef<Array<HTMLSpanElement | null>>([]);
 
-  const letters = useMemo(() => NAME.split(''), []);
+  // Each word keeps its trailing space; `start` is the word's first letter
+  // index in NAME, which is also its index in letterRefs.
+  const words = useMemo(() => {
+    const out: { start: number; chars: string[] }[] = [];
+    let start = 0;
+    for (const part of NAME.match(/\S+\s*/g) ?? []) {
+      out.push({ start, chars: part.split('') });
+      start += part.length;
+    }
+    return out;
+  }, []);
 
   useEffect(() => {
     let raf = 0;
@@ -419,7 +429,7 @@ const IntroTransition: React.FC = () => {
             <div
               aria-label={NAME}
               style={{
-                fontSize: 'clamp(3rem, 9vw, 7rem)',
+                fontSize: 'clamp(2.4rem, 9vw, 7rem)',
                 fontWeight: 500,
                 letterSpacing: '-0.03em',
                 lineHeight: 1.05,
@@ -428,19 +438,28 @@ const IntroTransition: React.FC = () => {
                 justifyContent: 'center',
               }}
             >
-              {letters.map((ch, i) => (
-                <span
-                  key={i}
-                  ref={(el) => { letterRefs.current[i] = el; }}
-                  aria-hidden="true"
-                  style={{
-                    display: 'inline-block',
-                    opacity: 0,
-                    whiteSpace: 'pre',
-                    willChange: 'transform, opacity, filter, letter-spacing',
-                  }}
-                >
-                  {ch === ' ' ? '\u00A0' : ch}
+              {/* Letters are grouped per word so a narrow screen wraps
+                  between words, never inside one ("Jun H / ao"). */}
+              {words.map((word) => (
+                <span key={word.start} style={{ display: 'inline-flex', whiteSpace: 'nowrap' }}>
+                  {word.chars.map((ch, j) => {
+                    const i = word.start + j;
+                    return (
+                      <span
+                        key={i}
+                        ref={(el) => { letterRefs.current[i] = el; }}
+                        aria-hidden="true"
+                        style={{
+                          display: 'inline-block',
+                          opacity: 0,
+                          whiteSpace: 'pre',
+                          willChange: 'transform, opacity, filter, letter-spacing',
+                        }}
+                      >
+                        {ch === ' ' ? '\u00A0' : ch}
+                      </span>
+                    );
+                  })}
                 </span>
               ))}
             </div>

@@ -40,8 +40,9 @@ const ScrollContainer: React.FC = () => {
         }}
       />
 
-      {/* Section Navigation */}
+      {/* Section Navigation (hidden on phones; it would sit over the content) */}
       <nav
+        className="section-nav"
         style={{
           position: "fixed",
           right: "2rem",

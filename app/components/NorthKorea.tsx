@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useLoading } from "../contexts/LoadingContext";
 import NorthKoreaModel from "./three/NorthKoreaModel";
 import Minimap from "./three/Minimap";
+import TouchControls from "./TouchControls";
 import LobbyOverlay from "./multiplayer/LobbyOverlay";
 import PlayerHUD from "./multiplayer/PlayerHUD";
 import SquadList from "./multiplayer/SquadList";
@@ -25,6 +26,8 @@ import * as THREE from "three";
 // Online mode is still "Coming Soon" on the public site. Set
 // NEXT_PUBLIC_ENABLE_ONLINE=1 (e.g. in .env.local) to enable the button.
 const ONLINE_ENABLED = process.env.NEXT_PUBLIC_ENABLE_ONLINE === "1";
+
+const TOUCH_QUERY = "(hover: none) and (pointer: coarse)";
 
 interface WindowWithWebkitAudioContext extends Window {
   webkitAudioContext?: typeof AudioContext;
@@ -562,10 +565,28 @@ const NorthKorea: React.FC = () => {
     };
   }, [isPlaying]);
 
+  // Touch screens: line the game up with the screen and hold the page still,
+  // otherwise dragging on the HUD scrolls the match away.
+  const sectionRef = useRef<HTMLElement>(null);
+  const [isTouch, setIsTouch] = useState(false);
+  useEffect(() => setIsTouch(window.matchMedia(TOUCH_QUERY).matches), []);
+  useEffect(() => {
+    if (!isPlaying || !isTouch) return;
+    sectionRef.current?.scrollIntoView({ block: "start" });
+    const root = document.documentElement;
+    const previous = root.style.overflow;
+    root.style.overflow = "hidden";
+    return () => {
+      root.style.overflow = previous;
+    };
+  }, [isPlaying, isTouch]);
+
   return (
-    <section id="hero" style={{ height: "100vh", position: "relative" }}>
+    <section ref={sectionRef} id="hero" className="tank-hero" style={{ height: "100vh", position: "relative" }}>
       {/* Mode selection → lobby (online) → play */}
-      {multiplayerMode === null && !isPlaying && (
+      {/* Touch: also after exiting an offline match. The canvas swallows
+          swipes, so without the menu on top the page could not scroll. */}
+      {(multiplayerMode === null || (isTouch && multiplayerMode === false)) && !isPlaying && (
         <div
           style={{
             position: "absolute",
@@ -586,10 +607,11 @@ const NorthKorea: React.FC = () => {
               Select game mode
             </p>
 
-            <div style={{ display: "flex", gap: "1rem", justifyContent: "center" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", justifyContent: "center" }}>
               {/* Offline */}
               <button
                 onClick={() => {
+                  if (gameOver) handleRestart();
                   setMultiplayerMode(false);
                   setIsPlaying(true);
                 }}
@@ -728,7 +750,7 @@ const NorthKorea: React.FC = () => {
         </div>
       )}
       <div
-        className="absolute inset-0 z-10"
+        className="tank-hero-stage absolute inset-0 z-10"
         style={{ height: "100vh", pointerEvents: isPlaying ? "auto" : "none" }}
       >
         <Canvas
@@ -939,9 +961,15 @@ const NorthKorea: React.FC = () => {
 
       </div>
 
+      {/* Joystick and fire buttons (touch screens only) */}
+      {isTouch && isPlaying && !gameOver && !showScoreboard && (
+        <TouchControls online={multiplayerMode === true} />
+      )}
+
       {/* Your health — compact bar, bottom centre */}
       {isPlaying && (
         <div
+          className="tank-health"
           style={{
             position: "absolute",
             bottom: "20px",
@@ -1001,6 +1029,7 @@ const NorthKorea: React.FC = () => {
         const pct = Math.max(0, Math.min(100, (current / max) * 100));
         return (
           <div
+            className="tank-enemy-health"
             style={{
               position: "absolute",
               top: "18px",
@@ -1067,7 +1096,8 @@ const NorthKorea: React.FC = () => {
             style={{
               textAlign: "center",
               color: "white",
-              padding: "2rem",
+              padding: "clamp(1.25rem, 5vw, 2rem)",
+              margin: "0 16px",
               backgroundColor: "rgba(0,0,0,0.7)",
               borderRadius: "10px",
               border: "2px solid rgba(255,255,255,0.3)",
@@ -1075,7 +1105,7 @@ const NorthKorea: React.FC = () => {
           >
             <h2
               style={{
-                fontSize: "3rem",
+                fontSize: "clamp(2rem, 9vw, 3rem)",
                 marginBottom: "1rem",
                 color: gameOver === "player" ? "#00ff00" : "#ff0000",
               }}
@@ -1184,6 +1214,7 @@ const NorthKorea: React.FC = () => {
       {/* Key hints — one faint line, bottom right */}
       {isPlaying && !gameOver && !showControls && (
         <div
+          className="tank-key-hints"
           style={{
             position: "absolute",
             bottom: "16px",
@@ -1282,6 +1313,7 @@ const NorthKorea: React.FC = () => {
           onClick={() => setIsPlaying(false)}
           title="Exit game (Esc)"
           aria-label="Exit game"
+          className="tank-exit"
           style={{
             position: "absolute",
             top: "14px",
