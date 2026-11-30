@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { DEFAULT_LOTTERY_ID, getLottoConfig } from '@/lib/lotteryConfig';
+import { cachedAnalysis } from '@/lib/lotteryCache';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -1017,25 +1018,37 @@ async function fetchAllDrawsKeyset(tableName: string, withBonus: boolean): Promi
   return allData;
 }
 
-export async function POST(request: Request) {
+async function respond(type: string | null) {
   try {
-    const { type } = await request.json();
-    const lotteryConfig = getLottoConfig(type || DEFAULT_LOTTERY_ID);
-    const { tableName, range, picks, bonusCount } = lotteryConfig;
+    const { id, tableName, range, picks, bonusCount } = getLottoConfig(type || DEFAULT_LOTTERY_ID);
 
-    const allData = await fetchAllDrawsKeyset(tableName, bonusCount > 0);
+    const result = await cachedAnalysis(supabase, { gameId: id, tableName }, async () => {
+      const allData = await fetchAllDrawsKeyset(tableName, bonusCount > 0);
+      console.log(`Computing ${id} analysis from ${allData.length} draws`);
 
-    console.log(`Fetched ${allData.length} draws for analysis`);
-
-    const analysis = analyzeData(allData, range);
-    const backtest = allData.length > 20 ? runBacktestOptimized(allData, range, picks) : null;
-
-    return NextResponse.json({
-      analysis,
-      backtest,
-      dataCount: allData.length,
+      const analysis = analyzeData(allData, range);
+      const full = allData.length > 20 ? runBacktestOptimized(allData, range, picks) : null;
+      // The method label is the same on every prediction and the page doesn't show it.
+      const backtest = full && {
+        ...full,
+        predictions: full.predictions.map((p) => ({ ...p, method: undefined })),
+      };
+      return { analysis, backtest, dataCount: allData.length };
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+
+    return NextResponse.json(result);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Analysis failed';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
+}
+
+export async function GET(request: Request) {
+  return respond(new URL(request.url).searchParams.get('type'));
+}
+
+// Pages opened before GET existed still POST.
+export async function POST(request: Request) {
+  const body = await request.json().catch(() => ({}));
+  return respond(typeof body?.type === 'string' ? body.type : null);
 }

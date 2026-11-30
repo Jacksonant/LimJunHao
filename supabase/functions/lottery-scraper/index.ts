@@ -7,6 +7,7 @@
 //   games    default: every game
 //   pages    lotto-8 pages per game (about 20 draws each); raise it to backfill
 //   days     how many days back to check for 4D; `date` checks one day only
+//   refresh  save fresh analysis for the /math-analysis page afterwards (default true)
 //
 // Only callers holding the service-role key may run it.
 
@@ -212,6 +213,43 @@ function recentDates(days: number): string[] {
   );
 }
 
+// ---------- saved analysis ----------
+
+// The website does the calculation (too heavy for an edge function's CPU
+// limit); this function stores it, because only it holds the service-role key.
+const SITE = 'https://limjunhao.com';
+const ANALYSIS_URLS: Record<string, string> = {
+  'supreme-toto-6-58': '/api/lottery-analysis?type=supreme-toto-6-58',
+  'power-toto-6-55': '/api/lottery-analysis?type=power-toto-6-55',
+  'star-toto-6-50': '/api/lottery-analysis?type=star-toto-6-50',
+  'magnum-life': '/api/lottery-analysis?type=magnum-life',
+  'sportstoto-4d': '/api/lottery-4d?type=sportstoto-4d',
+  'magnum-4d': '/api/lottery-4d?type=magnum-4d',
+  'damacai-4d': '/api/lottery-4d?type=damacai-4d',
+};
+
+async function refreshAnalysis(db: SupabaseClient, gameId: string) {
+  try {
+    const text = await fetchText(SITE + ANALYSIS_URLS[gameId], 70000);
+    if (!text) return { game: gameId, error: 'analysis request failed' };
+
+    const { cache, ...payload } = JSON.parse(text);
+    if (!cache?.fingerprint) return { game: gameId, error: 'unexpected analysis response' };
+    if (cache.hit) return { game: gameId, saved: false }; // already up to date
+
+    const { error } = await db.from('lottery_analysis_cache').upsert({
+      game_id: gameId,
+      fingerprint: cache.fingerprint,
+      payload,
+      computed_at: new Date().toISOString(),
+    });
+    if (error) return { game: gameId, error: error.message };
+    return { game: gameId, saved: true };
+  } catch (err) {
+    return { game: gameId, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 // ---------- handler ----------
 
 // The gateway verifies the JWT signature (verify_jwt = true), so its role claim can be trusted.
@@ -263,5 +301,10 @@ Deno.serve(async (req) => {
     }
   }
 
-  return json({ results });
+  const analysis =
+    body.refresh === false
+      ? []
+      : await Promise.all(Object.keys(ANALYSIS_URLS).map((id) => refreshAnalysis(db, id)));
+
+  return json({ results, analysis });
 });

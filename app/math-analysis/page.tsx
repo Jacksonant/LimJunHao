@@ -11,9 +11,13 @@ import {
   prizeFor,
   sortPredictionsByDrawDateDesc,
 } from './lib/prediction-utils';
+import { errorMessage, fetchJson } from './lib/fetch-json';
+import { findSimilarDraws } from './lib/similar-draws';
 import FourDView from './components/FourDView';
+import LoadError from './components/LoadError';
 
 interface DrawData {
+  id?: number;
   draw_date: string;
   numbers: number[];
   special: number;
@@ -25,7 +29,6 @@ interface DrawPrediction {
   predicted: number[];
   matches: number;
   accuracy: number;
-  method: string;
   bonus?: number[];
   bonusHit?: boolean;
 }
@@ -55,6 +58,32 @@ interface AnalysisResult {
   gapAnalysis: { [key: number]: number[] };
 }
 
+interface DrawPage {
+  data: DrawData[] | null;
+  count: number | null;
+  page: number;
+  hasMore: boolean;
+}
+
+interface AnalysisResponse {
+  analysis: AnalysisResult | null;
+  backtest: BacktestResult | null;
+  dataCount: number;
+}
+
+type LoadState = 'loading' | 'ready' | 'error';
+
+/** Joins pages in order; a draw added between requests can repeat on the next page. */
+const mergePages = (pages: DrawData[][]): DrawData[] => {
+  const seen = new Set<number>();
+  return pages.flat().filter((d) => {
+    if (d.id === undefined) return true;
+    if (seen.has(d.id)) return false;
+    seen.add(d.id);
+    return true;
+  });
+};
+
 interface AnimatedNumberProps {
   start: number;
   end: number;
@@ -81,6 +110,7 @@ const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
         suffix,
       });
       countUp.start();
+      return () => countUp.pauseResume(); // stop writing once replaced or removed
     }
   }, [end, start, decimals, duration, suffix]);
 
@@ -93,9 +123,14 @@ export default function AnalysisPage() {
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
 
-  // ✅ FIX: separate initial data loading vs analysis loading
-  const [loading, setLoading] = useState(true); // loading first page
-  const [isAnalyzing, setIsAnalyzing] = useState(false); // running /api/lottery-analysis
+  // The draw list, the rest of its pages, and the analysis load separately,
+  // so one failing never hides the others.
+  const [listState, setListState] = useState<LoadState>('loading');
+  const [listError, setListError] = useState('');
+  const [analysisState, setAnalysisState] = useState<LoadState>('loading');
+  const [analysisError, setAnalysisError] = useState('');
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
 
   const [showAllResults, setShowAllResults] = useState(false);
   const [exactPositionMatch, setExactPositionMatch] = useState(true);
@@ -103,142 +138,123 @@ export default function AnalysisPage() {
   const [dateTo, setDateTo] = useState('');
 
   const [totalCount, setTotalCount] = useState(0);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [analyzedCount, setAnalyzedCount] = useState(0);
 
   const prevAnalysisRef = useRef<AnalysisResult | null>(null);
   const prevBacktestRef = useRef<BacktestResult | null>(null);
 
-  // Memoize expensive computations
-  const similarDrawsData = useMemo(() => {
-    if (!data || data.length === 0) return [];
+  // Skipped until every page is in: partial results would be thrown away.
+  const similarDrawsData = useMemo(
+    () => (isLoadingMore ? [] : findSimilarDraws(data, exactPositionMatch)),
+    [data, exactPositionMatch, isLoadingMore]
+  );
 
-    return data
-      .map((draw, idx) => {
-        const sorted1 = [...draw.numbers].sort((a, b) => a - b);
-        const similarDraws = data.filter((d, i) => {
-          if (i === idx) return false;
-          const sorted2 = [...d.numbers].sort((a, b) => a - b);
-          if (exactPositionMatch) {
-            let posMatches = 0;
-            for (let j = 0; j < sorted1.length; j++) {
-              if (sorted1[j] === sorted2[j]) posMatches++;
-            }
-            return posMatches >= 4;
-          } else {
-            const matches = draw.numbers.filter((n) => d.numbers.includes(n)).length;
-            return matches >= 4;
-          }
-        });
+  // Everything below belongs to one visit to one tab. Leaving the tab aborts
+  // `signal`, and nothing sets state once it is aborted.
+  const sessionRef = useRef<AbortController | null>(null);
 
-        return similarDraws.length > 0 ? { draw, sorted1, similarDraws } : null;
-      })
-      .filter(Boolean);
-  }, [data, exactPositionMatch]);
+  const fetchPage = (tab: LotteryId, page: number, signal: AbortSignal) =>
+    fetchJson<DrawPage>(`/api/lottery?type=${tab}&page=${page}`, signal);
 
-  const fetchPage = async (page: number) => {
-    const res = await fetch(`/api/lottery?type=${activeTab}&page=${page}`);
-    if (!res.ok) throw new Error(`Lottery API error: ${res.status}`);
-    return res.json();
-  };
-
-  const fetchAnalysis = async () => {
-    const res = await fetch('/api/lottery-analysis', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: activeTab }),
-    });
-    if (!res.ok) throw new Error(`Analysis API error: ${res.status}`);
-    return res.json();
-  };
-
-  const loadAndAnalyze = async () => {
-    // Reset UI state
-    setLoading(true);
-    setIsAnalyzing(false);
+  const loadMorePages = async (tab: LotteryId, firstPage: DrawData[], count: number, signal: AbortSignal) => {
+    setIsLoadingMore(true);
+    setMoreError('');
+    try {
+      const pageCount = Math.ceil(count / firstPage.length);
+      const rest = await Promise.all(
+        Array.from({ length: pageCount - 1 }, (_, i) => fetchPage(tab, i + 1, signal))
+      );
+      if (signal.aborted) return;
+      setData(mergePages([firstPage, ...rest.map((r) => r.data ?? [])]));
+    } catch (err) {
+      if (signal.aborted) return;
+      console.error(err);
+      setMoreError(errorMessage(err));
+    }
     setIsLoadingMore(false);
+  };
+
+  const loadDraws = async (tab: LotteryId, signal: AbortSignal) => {
+    setListState('loading');
+    setListError('');
+    try {
+      const first = await fetchPage(tab, 0, signal);
+      if (signal.aborted) return;
+      const rows = first.data ?? [];
+      const count = first.count ?? rows.length;
+      setData(rows);
+      setTotalCount(count);
+      setListState('ready');
+      if (rows.length > 0 && count > rows.length) void loadMorePages(tab, rows, count, signal);
+    } catch (err) {
+      if (signal.aborted) return;
+      console.error(err);
+      setListError(errorMessage(err));
+      setListState('error');
+    }
+  };
+
+  const loadAnalysis = async (tab: LotteryId, signal: AbortSignal) => {
+    setAnalysisState('loading');
+    setAnalysisError('');
+    try {
+      const result = await fetchJson<AnalysisResponse>(`/api/lottery-analysis?type=${tab}`, signal);
+      if (signal.aborted) return;
+      if (result.analysis) {
+        prevAnalysisRef.current = result.analysis;
+        setAnalysis(result.analysis);
+      }
+      if (result.backtest) {
+        prevBacktestRef.current = result.backtest;
+        setBacktestResult(result.backtest);
+      }
+      setAnalyzedCount(result.dataCount ?? 0);
+      setAnalysisState('ready');
+    } catch (err) {
+      if (signal.aborted) return;
+      console.error(err);
+      setAnalysisError(errorMessage(err));
+      setAnalysisState('error');
+    }
+  };
+
+  // Clears the old game in the same render that switches tabs, so its draws
+  // are never shown under the new tab.
+  const selectTab = (tab: LotteryId) => {
+    if (tab === activeTab) return;
+    sessionRef.current?.abort();
+    setActiveTab(tab);
+    setData([]);
+    setTotalCount(0);
+    setAnalyzedCount(0);
+    setAnalysis(null);
+    setBacktestResult(null);
+    setListState('loading');
+    setListError('');
+    setAnalysisState('loading');
+    setAnalysisError('');
+    setIsLoadingMore(false);
+    setMoreError('');
     setShowAllResults(false);
     setDateFrom('');
     setDateTo('');
-
-    setData([]);
-    setAnalysis(null);
-    setBacktestResult(null);
-
-    try {
-      // 1) load first page (fast)
-      const first = await fetchPage(0);
-
-      setData(first.data || []);
-      setTotalCount(first.count || 0);
-
-      // Done loading first page => show UI
-      setLoading(false);
-
-      // 2) run analysis/backtest once (server does full DB work)
-      setIsAnalyzing(true);
-      const analyticsResult = await fetchAnalysis();
-      setIsAnalyzing(false);
-
-      if (analyticsResult.error) {
-        console.error('Analysis error:', analyticsResult.error);
-        return;
-      }
-
-      if (analyticsResult.analysis) {
-        prevAnalysisRef.current = analyticsResult.analysis;
-        setAnalysis(analyticsResult.analysis);
-      }
-
-      if (analyticsResult.backtest) {
-        prevBacktestRef.current = analyticsResult.backtest;
-        setBacktestResult(analyticsResult.backtest);
-      }
-
-      // 3) load remaining pages for UI display only (NO more analysis calls)
-      if (first.hasMore) {
-        loadNextPage(1, first.data || []);
-      }
-    } catch (err) {
-      console.error(err);
-      setLoading(false);
-      setIsAnalyzing(false);
-      setIsLoadingMore(false);
-    }
-  };
-
-  const loadNextPage = async (page: number, currentData: DrawData[]) => {
-    setIsLoadingMore(true);
-
-    try {
-      const result = await fetchPage(page);
-
-      if (result.data && result.data.length > 0) {
-        const newData = [...currentData, ...result.data];
-        setData(newData);
-
-        // ✅ FIX: DO NOT call /api/lottery-analysis again here.
-        // It recomputes full DB and will overwrite your backtest numbers with "all rows" results.
-
-        if (result.hasMore) {
-          setTimeout(() => loadNextPage(page + 1, newData), 100);
-        } else {
-          setIsLoadingMore(false);
-        }
-      } else {
-        setIsLoadingMore(false);
-      }
-    } catch (err) {
-      console.error(err);
-      setIsLoadingMore(false);
-    }
   };
 
   useEffect(() => {
-    if (getLotteryConfig(activeTab).kind === 'lotto') loadAndAnalyze();
+    if (getLotteryConfig(activeTab).kind !== 'lotto') return;
+    const session = new AbortController();
+    sessionRef.current = session;
+    void loadDraws(activeTab, session.signal);
+    void loadAnalysis(activeTab, session.signal);
+    return () => session.abort();
   }, [activeTab]);
 
-  // Phones: the tabs are one swipeable row, and it remounts while a game
-  // loads. Bring the active tab back into view.
+  const retry = (load: (signal: AbortSignal) => Promise<void>) => {
+    const signal = sessionRef.current?.signal;
+    if (signal && !signal.aborted) void load(signal);
+  };
+
+  // Phones: the tabs are one swipeable row. Keep the active one in view.
   const activeTabRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const tab = activeTabRef.current;
@@ -247,30 +263,11 @@ export default function AnalysisPage() {
     const t = tab.getBoundingClientRect();
     const s = strip.getBoundingClientRect();
     strip.scrollLeft += t.left + t.width / 2 - (s.left + s.width / 2);
-  }, [activeTab, loading]);
+  }, [activeTab]);
 
   const activeLotteryConfig = getLotteryConfig(activeTab);
   const lottoConfig = activeLotteryConfig.kind === 'lotto' ? activeLotteryConfig : null;
   const picks = lottoConfig?.picks ?? 6;
-
-  if (loading && lottoConfig) {
-    return (
-      <>
-        <Cursor />
-        <div
-          style={{
-            minHeight: '100vh',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: '#111827',
-          }}
-        >
-          <div style={{ color: '#fff', fontSize: '20px' }}>Loading first page...</div>
-        </div>
-      </>
-    );
-  }
 
   // ✅ FIX: reliable draws tested value
   const drawsTested =
@@ -301,7 +298,7 @@ export default function AnalysisPage() {
                 Loading more data... ({data.length}/{totalCount})
               </span>
             )}
-            {lottoConfig && isAnalyzing && (
+            {lottoConfig && analysisState === 'loading' && (
               <span style={{ fontSize: '16px', color: '#f59e0b', marginLeft: '16px' }}>
                 Analyzing...
               </span>
@@ -313,7 +310,7 @@ export default function AnalysisPage() {
               <button
                 key={type.id}
                 ref={activeTab === type.id ? activeTabRef : undefined}
-                onClick={() => setActiveTab(type.id)}
+                onClick={() => selectTab(type.id)}
                 style={{
                   padding: '12px 20px',
                   borderRadius: '8px 8px 0 0',
@@ -331,20 +328,49 @@ export default function AnalysisPage() {
           </div>
 
           {activeLotteryConfig.kind === '4d' ? (
-            <FourDView config={activeLotteryConfig} />
-          ) : !sessionSummary ? null : data.length === 0 ? (
+            <FourDView key={activeTab} config={activeLotteryConfig} />
+          ) : !sessionSummary ? null : listState === 'loading' && !analysis && analysisState !== 'error' ? (
             <div style={{ color: '#9ca3af', textAlign: 'center', padding: '40px' }}>Loading data...</div>
+          ) : listState === 'ready' && data.length === 0 ? (
+            <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px', color: '#9ca3af', fontSize: '14px' }}>
+              No {activeLotteryConfig.name} draws stored yet.
+            </div>
           ) : (
             <>
-              {/* ✅ FIX: explicit analyzing placeholder */}
+              {listState === 'error' && (
+                <LoadError
+                  title="Could not load the draws"
+                  message={listError}
+                  onRetry={() => retry((signal) => loadDraws(activeTab, signal))}
+                />
+              )}
+              {listState === 'loading' && (
+                <div style={{ color: '#9ca3af', textAlign: 'center', padding: '40px' }}>Loading data...</div>
+              )}
+              {moreError && (
+                <LoadError
+                  title={`Only the latest ${data.length.toLocaleString()} of ${totalCount.toLocaleString()} draws loaded`}
+                  message={moreError}
+                  onRetry={() => retry((signal) => loadMorePages(activeTab, data, totalCount, signal))}
+                />
+              )}
               {!backtestResult && (
                 <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
                   <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>
                     Model Performance
                   </h2>
-                  <div style={{ color: '#9ca3af', textAlign: 'center', padding: '40px' }}>
-                    {isAnalyzing ? 'Analyzing data (full history)...' : 'Waiting for analysis...'}
-                  </div>
+                  {analysisState === 'error' ? (
+                    <LoadError
+                      inline
+                      title="Could not load the analysis"
+                      message={analysisError}
+                      onRetry={() => retry((signal) => loadAnalysis(activeTab, signal))}
+                    />
+                  ) : (
+                    <div style={{ color: '#9ca3af', textAlign: 'center', padding: '40px' }}>
+                      {analysisState === 'loading' ? 'Analyzing data (full history)...' : 'Not enough draws to backtest yet.'}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -639,8 +665,8 @@ export default function AnalysisPage() {
                 </>
               )}
 
-              {/* ✅ your analysis section remains the same below */}
-              {analysis && (
+              {/* From the draw list alone, so a failed analysis does not hide it */}
+              {data.length > 0 && (
                  <>
                   {/* All Even/Odd Draws Section */}
                   <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
@@ -765,7 +791,7 @@ export default function AnalysisPage() {
                           <span style={{ color: '#9ca3af', fontSize: '14px' }}>Exact Position</span>
                         </div>
                         <span style={{ fontSize: '20px', fontWeight: 'bold', color: '#8b5cf6' }}>
-                          {similarDrawsData.length}
+                          {isLoadingMore ? '…' : similarDrawsData.length}
                         </span>
                       </div>
                     </div>
@@ -773,8 +799,10 @@ export default function AnalysisPage() {
                       {exactPositionMatch ? 'Draws with 4+ numbers in exact same positions' : 'Draws with 4+ matching numbers'}
                     </div>
                     <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-                      {similarDrawsData.slice(0, 50).map((item: any, idx) => {
-                        if (!item) return null;
+                      {isLoadingMore && (
+                        <div style={{ color: '#9ca3af', textAlign: 'center', padding: '16px' }}>Loading all draws...</div>
+                      )}
+                      {similarDrawsData.slice(0, 50).map((item, idx) => {
                         const { draw, sorted1, similarDraws } = item;
                         const mostSimilar = similarDraws[0];
                         const sortedMostSimilar = [...mostSimilar.numbers].sort((a, b) => a - b);
@@ -868,6 +896,11 @@ export default function AnalysisPage() {
                     </div>
                   </div>
 
+                </>
+              )}
+
+              {analysis && (
+                <>
                   <div className="ma-card" style={{ backgroundColor: '#1f2937', borderRadius: '12px', padding: '24px', marginBottom: '24px' }}>
                     <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#fff', marginBottom: '16px' }}>Hot & Cold Numbers</h2>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '24px' }}>
@@ -974,8 +1007,8 @@ export default function AnalysisPage() {
                         <div style={{ color: '#9ca3af', fontSize: '14px' }}>Total Draws</div>
                         <div style={{ color: '#fff', fontSize: '24px', fontWeight: 'bold' }}>
                           <AnimatedNumber 
-                            start={prevAnalysisRef.current ? data.length - 1000 : 0}
-                            end={data.length} 
+                            start={Math.max(0, (data.length || analyzedCount) - 1000)}
+                            end={data.length || analyzedCount}
                             duration={0.8}
                           />
                         </div>

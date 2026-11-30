@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { FourDConfig } from '@/lib/lotteryConfig';
+import { errorMessage, fetchJson } from '../lib/fetch-json';
+import LoadError from './LoadError';
 
 type Tier = 'first' | 'second' | 'third' | 'special' | 'consolation';
 
@@ -162,26 +164,31 @@ export default function FourDView({ config }: { config: FourDConfig }) {
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
 
+  const [attempt, setAttempt] = useState(0);
+  const lookupRef = useRef<AbortController | null>(null);
+
+  // The page keys this component by game, so state never carries over to
+  // another tab; aborting stops requests that are still running.
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setData(null);
     setError(null);
-    setLookup(null);
-    setLookupError(null);
 
-    fetch(`/api/lottery-4d?type=${config.id}`)
-      .then((r) => r.json())
+    fetchJson<FourDData>(`/api/lottery-4d?type=${config.id}`, controller.signal)
       .then((json) => {
-        if (cancelled) return;
-        if (json.error) setError(json.error);
-        else setData(json);
+        if (!controller.signal.aborted) setData(json);
       })
-      .catch(() => !cancelled && setError('Could not load 4D results'));
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        console.error(err);
+        setError(errorMessage(err));
+      });
 
     return () => {
-      cancelled = true;
+      controller.abort();
+      lookupRef.current?.abort();
     };
-  }, [config.id]);
+  }, [config.id, attempt]);
 
   const runLookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,20 +197,36 @@ export default function FourDView({ config }: { config: FourDConfig }) {
       setLookup(null);
       return;
     }
+    lookupRef.current?.abort();
+    const controller = new AbortController();
+    lookupRef.current = controller;
     setLookupLoading(true);
     setLookupError(null);
     try {
-      const json = await fetch(`/api/lottery-4d?type=${config.id}&number=${query}`).then((r) => r.json());
-      if (json.error) setLookupError(json.error);
-      else setLookup(json);
-    } catch {
-      setLookupError('Lookup failed');
-    } finally {
-      setLookupLoading(false);
+      const json = await fetchJson<LookupResult>(
+        `/api/lottery-4d?type=${config.id}&number=${query}`,
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      setLookup(json);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      console.error(err);
+      setLookup(null);
+      setLookupError(`Lookup failed. ${errorMessage(err)}`);
     }
+    setLookupLoading(false);
   };
 
-  if (error) return <div style={{ ...card, color: '#ef4444' }}>{error}</div>;
+  if (error) {
+    return (
+      <LoadError
+        title={`Could not load ${config.name} results`}
+        message={error}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    );
+  }
   if (!data) return <div style={{ color: '#9ca3af', textAlign: 'center', padding: '40px' }}>Loading {config.name} results…</div>;
   if (data.totalDraws === 0) {
     return <div style={{ ...card, ...muted }}>No {config.name} draws stored yet.</div>;
