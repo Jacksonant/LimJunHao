@@ -568,13 +568,14 @@ export default function AnalysisPage() {
                                 <td className="ma-stack-head" style={{ padding: '12px', color: '#d1d5db' }}>{pred.draw_date}</td>
                                 <td data-label="Predicted" style={{ padding: '12px' }}>
                                   <div className="ma-balls" style={{ display: 'flex', gap: '4px' }}>
-                                    {pred.predicted.map((num) => (
+                                    {pred.predicted.map((num, pos) => (
                                       <span
                                         key={num}
                                         style={{
                                           width: '28px',
                                           height: '28px',
-                                          backgroundColor: pred.actual.includes(num) ? '#10b981' : '#3b82f6',
+                                          // Position counts: right number in the wrong place is a miss.
+                                          backgroundColor: pred.actual[pos] === num ? '#10b981' : '#3b82f6',
                                           borderRadius: '50%',
                                           display: 'flex',
                                           alignItems: 'center',
