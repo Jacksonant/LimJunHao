@@ -4,7 +4,7 @@
 //
 // POST body (all optional):
 //   { "games": ["star-toto-6-50", "4d"], "startPage": 1, "pages": 2, "days": 7, "date": "2026-11-29" }
-//   games    default: every game except supreme-toto-6-58 (already filled by its own job)
+//   games    default: every game
 //   pages    lotto-8 pages per game (about 20 draws each); raise it to backfill
 //   days     how many days back to check for 4D; `date` checks one day only
 //
@@ -28,7 +28,7 @@ const LOTTO_GAMES: LottoGame[] = [
   { id: 'magnum-life', table: 'magnum_life', slug: 'ML8', range: 36, picks: 8, bonusCount: 2 },
 ];
 
-const DEFAULT_GAMES = ['power-toto-6-55', 'star-toto-6-50', 'magnum-life', '4d'];
+const DEFAULT_GAMES = ['supreme-toto-6-58', 'power-toto-6-55', 'star-toto-6-50', 'magnum-life', '4d'];
 
 const FOUR_D_OPERATORS = [
   { operator: 'magnum', logo: 'logo_magnum.gif' },
