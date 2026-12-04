@@ -20,6 +20,7 @@ import { useStateChannel } from "../lib/multiplayer/useStateChannel";
 import { useChat } from "../lib/multiplayer/useChat";
 import { useVoice } from "../lib/multiplayer/useVoice";
 import { getAnonId } from "../lib/anonId";
+import { lazyAudio } from "../lib/lazyAudio";
 import type { NetKill, NetProjectile, TankId } from "../lib/multiplayer/types";
 import * as THREE from "three";
 
@@ -78,18 +79,24 @@ const NorthKorea: React.FC = () => {
   // Ref instead of state so we don't trigger re-renders for heals.
   const pendingHealRef = useRef<number>(0);
 
-  // Preload SFX once so they can play instantly on event receipt.
+  // SFX for other players' shots and pickups. Created without downloading
+  // (lazyAudio) and fetched when a match starts, so they don't compete
+  // with the hero scene on page load but still play instantly in-game.
   const remoteShellAudioRef = useRef<HTMLAudioElement | null>(null);
   const remoteBulletAudioRef = useRef<HTMLAudioElement | null>(null);
   const pickupAudioRef = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
-    remoteShellAudioRef.current = new Audio("/assets/audio/shell-firing.mp3");
-    remoteShellAudioRef.current.volume = 0.45;
-    remoteBulletAudioRef.current = new Audio("/assets/audio/machine-gun-firing.mp3");
-    remoteBulletAudioRef.current.volume = 0.25;
-    pickupAudioRef.current = new Audio("/assets/audio/item-pickup.mp3");
-    pickupAudioRef.current.volume = 0.7;
+    remoteShellAudioRef.current = lazyAudio("/assets/audio/shell-firing.mp3", 0.45);
+    remoteBulletAudioRef.current = lazyAudio("/assets/audio/machine-gun-firing.mp3", 0.25);
+    pickupAudioRef.current = lazyAudio("/assets/audio/item-pickup.mp3", 0.7);
   }, []);
+  useEffect(() => {
+    if (!isPlaying) return;
+    for (const ref of [remoteShellAudioRef, remoteBulletAudioRef, pickupAudioRef]) {
+      const audio = ref.current;
+      if (audio && audio.readyState === 0) audio.load();
+    }
+  }, [isPlaying]);
 
   const handleRemoteProjectile = (p: NetProjectile) => {
     incomingProjectilesRef.current.push(p);

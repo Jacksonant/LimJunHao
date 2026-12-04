@@ -6,7 +6,7 @@
  * scroll region's bounding box (peachweb.io-style pinned 3D).
  */
 
-import React, { Suspense, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import ShowcaseTank from './three/ShowcaseTank';
@@ -174,8 +174,28 @@ interface ScrollTankCanvasProps {
   stageRef: React.RefObject<HTMLDivElement | null>;
 }
 
+// Start the showcase model download this long after mount, unless the
+// visitor scrolls first. The showcase sits below the hero and an intro
+// transition, so it's still ready before anyone reaches it.
+const SHOWCASE_LOAD_DELAY_MS = 3000;
+
 const ScrollTankCanvas: React.FC<ScrollTankCanvasProps> = ({ stageRef }) => {
   const progressRef = useRef<number>(0);
+
+  const [loadShowcase, setLoadShowcase] = useState(false);
+  useEffect(() => {
+    if (loadShowcase) return;
+    const start = () => setLoadShowcase(true);
+    const onScroll = () => {
+      if (window.scrollY > 40) start();
+    };
+    const timer = window.setTimeout(start, SHOWCASE_LOAD_DELAY_MS);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('scroll', onScroll);
+    };
+  }, [loadShowcase]);
 
   useEffect(() => {
     // rAF-based progress polling.
@@ -276,9 +296,11 @@ const ScrollTankCanvas: React.FC<ScrollTankCanvasProps> = ({ stageRef }) => {
         <directionalLight position={[-6, 3, -2]} intensity={0.5} color="#cfd8e4" />
         <directionalLight position={[0, 2, -8]} intensity={0.5} color="#f2e8dc" />
 
-        <Suspense fallback={null}>
-          <ShowcaseTank progressRef={progressRef} />
-        </Suspense>
+        {loadShowcase && (
+          <Suspense fallback={null}>
+            <ShowcaseTank progressRef={progressRef} />
+          </Suspense>
+        )}
 
       </Canvas>
     </div>

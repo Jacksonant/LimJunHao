@@ -42,7 +42,10 @@ import * as THREE from 'three';
 
 const MODEL_URL = '/assets/models/tanks/m1a2-abrams.glb';
 
-useGLTF.preload(MODEL_URL);
+// No module-level useGLTF.preload: it started this 3.4 MB download the
+// moment the page loaded, competing with the hero scene for bandwidth.
+// ScrollTankCanvas mounts this component (and so starts the download)
+// once the hero has had a head start or the visitor begins scrolling.
 
 const smoothstep = (edge0: number, edge1: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));

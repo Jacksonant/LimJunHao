@@ -1,9 +1,12 @@
 'use client';
 
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import { gsap } from "gsap";
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { lazyAudio } from "../../lib/lazyAudio";
+import { FLAG_FALLBACK_COLOR, FLAG_TEXTURE_URL } from "./flagTexture";
+import { useLazyTexture } from "./useLazyTexture";
 import Wreckage from "./Wreckage";
 
 interface PlayerTankProps {
@@ -50,6 +53,9 @@ const PlayerTank = React.forwardRef<THREE.Group, PlayerTankProps>(
     const materialRef = useRef<THREE.MeshStandardMaterial>(null);
     const gunRef = useRef<THREE.Group>(null);
     const turretRef = useRef<THREE.Group>(null);
+    // Flag decals: plain red until the (small) texture arrives, so the
+    // scene never waits on it.
+    const flagTexture = useLazyTexture(FLAG_TEXTURE_URL);
     const [keys, setKeys] = useState({
       w: false,
       a: false,
@@ -70,13 +76,19 @@ const PlayerTank = React.forwardRef<THREE.Group, PlayerTankProps>(
     const machineGunInterval = useRef<NodeJS.Timeout | null>(null);
 
     useEffect(() => {
-      cannonAudioRef.current = new Audio("/assets/audio/shell-firing.mp3");
-      cannonAudioRef.current.volume = 1.0;
-      machineGunAudioRef.current = new Audio("/assets/audio/machine-gun-firing.mp3");
-      machineGunAudioRef.current.volume = 1.0;
-      engineAudioRef.current = new Audio("/assets/audio/tank-moving.mp3");
-      engineAudioRef.current.volume = 1.0;
+      cannonAudioRef.current = lazyAudio("/assets/audio/shell-firing.mp3");
+      machineGunAudioRef.current = lazyAudio("/assets/audio/machine-gun-firing.mp3");
+      engineAudioRef.current = lazyAudio("/assets/audio/tank-moving.mp3");
     }, []);
+
+    // Fetch the sounds when a match starts, not on page load.
+    useEffect(() => {
+      if (!isActive) return;
+      for (const ref of [cannonAudioRef, machineGunAudioRef, engineAudioRef]) {
+        const audio = ref.current;
+        if (audio && audio.readyState === 0) audio.load();
+      }
+    }, [isActive]);
 
     // Stop all sounds when game over or destroyed
     useEffect(() => {
@@ -445,14 +457,18 @@ const PlayerTank = React.forwardRef<THREE.Group, PlayerTankProps>(
           <mesh position={[0.1, 0.4, 1.41]}>
             <boxGeometry args={[0.8, 0.4, 0.0]} />
             <meshStandardMaterial
-              map={useLoader(THREE.TextureLoader, "/assets/img/north_korea_flag.jpeg")}
+              key={flagTexture ? "flag" : "plain"}
+              map={flagTexture ?? undefined}
+              color={flagTexture ? "#ffffff" : FLAG_FALLBACK_COLOR}
               roughness={0.8}
             />
           </mesh>
           <mesh position={[0.1, 0.4, -1.41]}>
             <boxGeometry args={[0.8, 0.4, 0.0]} />
             <meshStandardMaterial
-              map={useLoader(THREE.TextureLoader, "/assets/img/north_korea_flag.jpeg")}
+              key={flagTexture ? "flag" : "plain"}
+              map={flagTexture ?? undefined}
+              color={flagTexture ? "#ffffff" : FLAG_FALLBACK_COLOR}
               roughness={0.8}
             />
           </mesh>

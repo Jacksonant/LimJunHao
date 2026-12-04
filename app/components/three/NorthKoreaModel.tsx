@@ -1,6 +1,6 @@
 'use client';
 
-import { useFrame, useLoader } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/Addons.js";
@@ -12,6 +12,8 @@ import BossTank, {
   worldToBossLocal,
   bossLocalToWorld,
 } from "./BossTank";
+import { FLAG_FALLBACK_COLOR, FLAG_TEXTURE_URL } from "./flagTexture";
+import { useLazyTexture } from "./useLazyTexture";
 import RemoteTank from "./RemoteTank";
 import { traceLocal } from "../../lib/multiplayer/netDebug";
 import HealthPickup from "./HealthPickup";
@@ -155,6 +157,9 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
   // picks up joiners within one frame. RemoteTank is wrapped in React.memo
   // and only re-renders when ITS specific buffer reference changes (~10Hz
   // per remote player, when a new tank update lands).
+  // Ground texture loads in the background; the scene draws right away
+  // with a plain flag-red ground instead of waiting for it.
+  const flagTexture = useLazyTexture(FLAG_TEXTURE_URL);
   const playerTankRef = useRef<THREE.Group>(null);
   const enemyTankRef = useRef<THREE.Group>(null);
   const [projectiles, setProjectiles] = useState<
@@ -1230,7 +1235,9 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
       >
         <planeGeometry args={[100, 100]} />
         <meshStandardMaterial
-          map={useLoader(THREE.TextureLoader, "/assets/img/north_korea_flag.jpeg")}
+          key={flagTexture ? "flag" : "plain"}
+          map={flagTexture ?? undefined}
+          color={flagTexture ? "#ffffff" : FLAG_FALLBACK_COLOR}
           metalness={0.2}
           roughness={0.8}
         />
