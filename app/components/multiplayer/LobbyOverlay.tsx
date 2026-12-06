@@ -184,8 +184,9 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
           </div>
         </div>
 
-        {/* Control scheme */}
-        <div style={{ marginTop: '1.1rem' }}>
+        {/* Control scheme (hidden on touch screens, which always use the
+            on-screen joystick; see .lobby-controls in App.css) */}
+        <div className="lobby-controls" style={{ marginTop: '1.1rem' }}>
           <div style={{ fontSize: '0.8rem', marginBottom: '0.4rem', opacity: 0.75 }}>
             Controls
           </div>

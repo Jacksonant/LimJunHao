@@ -547,6 +547,22 @@ body.show-native-cursor * {
   .tank-voice {
     bottom: 180px !important;
   }
+  /* "Waking the game server" note: below the HUD, not on top of it. */
+  .tank-waking {
+    top: 100px !important;
+    max-width: calc(100vw - 32px);
+    white-space: normal !important;
+    text-align: center;
+    font-size: 11px !important;
+  }
+  /* Lobby: no keyboard/mouse scheme to pick on a phone, and keep the AI
+     chat bubble off the lobby card. */
+  .lobby-controls {
+    display: none;
+  }
+  body[data-tank-lobby="on"] .floating-chatbot {
+    display: none !important;
+  }
 }
 
 /* Short touch screens (a phone held sideways): keep the chat window on screen. */

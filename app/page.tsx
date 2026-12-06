@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import HomePage from './components/HomePage';
-import SiteAbout from './components/SiteAbout';
 import { PERSON } from './lib/site';
 
 export const metadata: Metadata = {
@@ -30,7 +29,6 @@ export default function Page() {
         {PERSON.name} — {PERSON.tagline}
       </h1>
       <HomePage />
-      <SiteAbout />
     </>
   );
 }

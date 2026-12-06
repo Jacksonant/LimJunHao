@@ -572,6 +572,17 @@ const NorthKorea: React.FC = () => {
     };
   }, [isPlaying]);
 
+  // Mark the online lobby as open (touch screens hide the AI chat bubble
+  // over it; see App.css).
+  const lobbyOpen = multiplayerMode === true && !lobbyComplete;
+  useEffect(() => {
+    if (!lobbyOpen) return;
+    document.body.dataset.tankLobby = "on";
+    return () => {
+      delete document.body.dataset.tankLobby;
+    };
+  }, [lobbyOpen]);
+
   // Touch screens: line the game up with the screen and hold the page still,
   // otherwise dragging on the HUD scrolls the match away.
   const sectionRef = useRef<HTMLElement>(null);
@@ -607,12 +618,46 @@ const NorthKorea: React.FC = () => {
             backdropFilter: "blur(5px)",
           }}
         >
+          {/* PREVIEW: top-right menu */}
+          <nav
+            aria-label="Site"
+            style={{
+              position: "absolute",
+              top: 20,
+              right: 24,
+              display: "flex",
+              gap: 20,
+              fontSize: 14,
+            }}
+          >
+            <a href="/about" style={{ color: "rgba(255,255,255,0.85)", textDecoration: "none" }}>
+              About
+            </a>
+            <a
+              href="https://github.com/Jacksonant"
+              target="_blank"
+              rel="me noopener"
+              style={{ color: "rgba(255,255,255,0.85)", textDecoration: "none" }}
+            >
+              GitHub
+            </a>
+          </nav>
+
           <div style={{ textAlign: "center", color: "white", maxWidth: 420 }}>
-            <h2 style={{ fontSize: "2rem", fontWeight: 700, marginBottom: "0.5rem" }}>
+            {/* PREVIEW: who this site is about */}
+            <div style={{ marginBottom: "2.25rem" }}>
+              <div style={{ fontSize: "clamp(1.8rem, 3.4vw, 2.6rem)", fontWeight: 700, letterSpacing: "-0.01em" }}>
+                Lim Jun Hao
+              </div>
+              <div style={{ fontSize: "1rem", opacity: 0.7, marginTop: 4 }}>
+                Software Engineer · 3D Web Experiences
+              </div>
+            </div>
+            <h2 style={{ fontSize: "1.15rem", fontWeight: 600, marginBottom: "0.35rem" }}>
               Tank Battle
             </h2>
-            <p style={{ fontSize: "1.1rem", opacity: 0.9, marginBottom: "2rem" }}>
-              Select game mode
+            <p style={{ fontSize: "0.95rem", opacity: 0.75, marginBottom: "1.5rem" }}>
+              Play a round, or scroll to explore
             </p>
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", justifyContent: "center" }}>
@@ -893,6 +938,7 @@ const NorthKorea: React.FC = () => {
         {/* Boss not here yet: the game server is still waking up */}
         {isPlaying && multiplayerMode && room.status === "joined" && !remoteBossState && (
           <div
+            className="tank-waking"
             style={{
               position: "absolute",
               top: "52px",
