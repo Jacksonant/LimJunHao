@@ -10,10 +10,17 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-const JOYSTICK = 128;
-const KNOB = 56;
 const DEADZONE = 0.28;
-const REACH = (JOYSTICK - KNOB) / 2;
+
+/**
+ * Joystick size from the screen: ~156px on a portrait phone, ~170px
+ * sideways (was a fixed 128px, too small to hit reliably).
+ */
+function joystickSize() {
+  if (typeof window === 'undefined') return 156;
+  const short = Math.min(window.innerWidth, window.innerHeight * 1.1);
+  return Math.round(Math.max(144, Math.min(176, short * 0.4)));
+}
 
 const sendKey = (type: 'keydown' | 'keyup', key: string, repeat = false) =>
   window.dispatchEvent(new KeyboardEvent(type, { key, repeat, bubbles: true, cancelable: true }));
@@ -58,21 +65,38 @@ function useHeldKeys() {
 
 const MOVE_KEYS = ['w', 'a', 's', 'd'];
 
+/**
+ * Floating joystick: a touch anywhere in the lower-left zone puts the stick
+ * under your thumb (like most mobile games); it returns to its resting
+ * place on release.
+ */
 const Joystick: React.FC<{ setHeld: (keys: string[], among: string[]) => void }> = ({ setHeld }) => {
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
-  const pointer = useRef<number | null>(null);
+  const [size, setSize] = useState(156);
+  useEffect(() => {
+    const update = () => setSize(joystickSize());
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+  const knobSize = Math.round(size * 0.42);
+  const reach = (size - knobSize) / 2;
 
-  const move = (e: React.PointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    let x = (e.clientX - (r.left + r.width / 2)) / REACH;
-    let y = (e.clientY - (r.top + r.height / 2)) / REACH;
+  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  // Where the stick is centred while held (zone coords); null = resting.
+  const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
+  const pointer = useRef<number | null>(null);
+  const zoneRef = useRef<HTMLDivElement>(null);
+
+  const steer = (clientX: number, clientY: number, o: { x: number; y: number }) => {
+    const r = zoneRef.current!.getBoundingClientRect();
+    let x = (clientX - r.left - o.x) / reach;
+    let y = (clientY - r.top - o.y) / reach;
     const len = Math.hypot(x, y);
     if (len > 1) {
       x /= len;
       y /= len;
     }
     setKnob({ x, y });
-
     const keys: string[] = [];
     if (y < -DEADZONE) keys.push('w');
     if (y > DEADZONE) keys.push('s');
@@ -84,34 +108,53 @@ const Joystick: React.FC<{ setHeld: (keys: string[], among: string[]) => void }>
   const release = (e: React.PointerEvent) => {
     if (pointer.current !== e.pointerId) return;
     pointer.current = null;
+    setOrigin(null);
     setKnob({ x: 0, y: 0 });
     setHeld([], MOVE_KEYS);
   };
 
+  // Resting place: bottom-left corner of the zone, same spot as before.
+  const restStyle: React.CSSProperties = {
+    left: 0,
+    bottom: 0,
+  };
+  const baseStyle: React.CSSProperties = origin
+    ? { left: origin.x - size / 2, top: origin.y - size / 2 }
+    : restStyle;
+
   return (
     <div
-      className="touch-joystick"
+      ref={zoneRef}
+      className="touch-joystick-zone"
       aria-label="Drive"
-      style={{ width: JOYSTICK, height: JOYSTICK }}
       onPointerDown={(e) => {
         if (pointer.current !== null) return;
         pointer.current = e.pointerId;
         e.currentTarget.setPointerCapture(e.pointerId);
-        move(e);
+        const r = e.currentTarget.getBoundingClientRect();
+        // Keep the whole stick on screen even for a touch at the edge.
+        const o = {
+          x: Math.min(Math.max(e.clientX - r.left, size / 2), r.width - size / 2),
+          y: Math.min(Math.max(e.clientY - r.top, size / 2), r.height - size / 2),
+        };
+        setOrigin(o);
+        steer(e.clientX, e.clientY, o);
       }}
-      onPointerMove={(e) => pointer.current === e.pointerId && move(e)}
+      onPointerMove={(e) => pointer.current === e.pointerId && origin && steer(e.clientX, e.clientY, origin)}
       onPointerUp={release}
       onPointerCancel={release}
       onLostPointerCapture={release}
     >
-      <div
-        className="touch-knob"
-        style={{
-          width: KNOB,
-          height: KNOB,
-          transform: `translate(calc(-50% + ${knob.x * REACH}px), calc(-50% + ${knob.y * REACH}px))`,
-        }}
-      />
+      <div className="touch-joystick" style={{ width: size, height: size, position: 'absolute', ...baseStyle }}>
+        <div
+          className="touch-knob"
+          style={{
+            width: knobSize,
+            height: knobSize,
+            transform: `translate(calc(-50% + ${knob.x * reach}px), calc(-50% + ${knob.y * reach}px))`,
+          }}
+        />
+      </div>
     </div>
   );
 };
@@ -152,7 +195,7 @@ const TouchControls: React.FC<{ online: boolean }> = ({ online }) => {
     <div className="touch-controls" onMouseDown={stop} onMouseUp={stop}>
       <Joystick setHeld={setHeld} />
       <div className="touch-actions">
-        <div className="touch-row">
+        <div className="touch-row touch-small-grid">
           {online && (
             <>
               <button type="button" className="touch-button touch-small" onClick={() => sendKey('keydown', 't')}>

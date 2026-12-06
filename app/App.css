@@ -471,6 +471,17 @@ body.show-native-cursor * {
   .touch-joystick {
     position: relative;
     border-radius: 50%;
+    pointer-events: none; /* the zone around it takes the touches */
+  }
+  /* Floating joystick: touch anywhere in the lower-left area. */
+  .touch-joystick-zone {
+    position: relative;
+    flex: 0 0 auto;
+    width: calc(50vw - 16px);
+    height: 55svh;
+    max-height: calc(100svh - 120px);
+    pointer-events: auto;
+    touch-action: none;
   }
   .touch-knob {
     position: absolute;
@@ -491,6 +502,17 @@ body.show-native-cursor * {
     align-items: flex-end;
     gap: 10px;
     pointer-events: none;
+  }
+  /* Chat / Talk / Squad / Rear as a 2x2 block so they stay clear of the
+     joystick zone on narrow phones. */
+  .touch-row.touch-small-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 48px);
+    justify-content: end;
+  }
+  /* Offline there's only Rear: keep it at the right edge. */
+  .touch-row.touch-small-grid:has(> :only-child) {
+    grid-template-columns: 48px;
   }
   .touch-button {
     width: 64px;
@@ -549,8 +571,10 @@ body.show-native-cursor * {
   }
   /* "Waking the game server" note: below the HUD, not on top of it. */
   .tank-waking {
-    top: 100px !important;
-    max-width: calc(100vw - 32px);
+    top: 84px !important;
+    left: 152px !important;
+    right: 16px;
+    transform: none !important;
     white-space: normal !important;
     text-align: center;
     font-size: 11px !important;
