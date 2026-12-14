@@ -5,22 +5,34 @@
  *
  * Replaces (well, wraps) the existing "Click to play" CTA on the NorthKorea
  * section. Flow:
- *   1. Player fills in name / country / tank / control scheme.
+ *   1. Player fills in name / mode (boss raid or deathmatch, with its kill
+ *      target and rounds) / tank / control scheme.
  *   2. DEPLOY calls onReady(opts) right away; the parent joins the room and
  *      starts the game. Waking the game server happens in the background
  *      (see NorthKorea.tsx), so nobody waits on a spinner here.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   TANK_CATALOG,
   DEFAULT_TANK_ID,
 } from '../../lib/multiplayer/tankCatalog';
 import type {
   ControlScheme,
+  GameMode,
   TankId,
 } from '../../lib/multiplayer/types';
-import type { RoomJoinOptions } from '../../lib/multiplayer/useRoom';
+import {
+  DEFAULT_MATCH,
+  listOpenDeathmatches,
+  type OpenMatch,
+  type RoomJoinOptions,
+} from '../../lib/multiplayer/useRoom';
+
+const KILL_TARGETS = [5, 10, 15, 20];
+const ROUND_OPTIONS = [1, 3, 5];
+
+export const roundsLabel = (rounds: number) => (rounds === 1 ? '1 round' : `Best of ${rounds}`);
 
 interface BossStatus {
   running?: boolean;
@@ -33,10 +45,42 @@ interface LobbyOverlayProps {
 }
 
 
+// Same look as the control-scheme buttons below.
+const optionStyle = (active: boolean, extra: React.CSSProperties): React.CSSProperties => ({
+  borderRadius: '8px',
+  cursor: 'pointer',
+  border: active ? '2px solid #5ab0ff' : '1px solid rgba(255,255,255,0.18)',
+  background: active ? 'rgba(90,176,255,0.15)' : 'rgba(255,255,255,0.04)',
+  color: 'white',
+  ...extra,
+});
+
 const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
   const [name, setName] = useState('');
   const [tankId, setTankId] = useState<TankId>(DEFAULT_TANK_ID);
   const [controlScheme, setControlScheme] = useState<ControlScheme>('cs');
+  const [mode, setMode] = useState<GameMode>(DEFAULT_MATCH.mode);
+  const [killTarget, setKillTarget] = useState(DEFAULT_MATCH.killTarget);
+  const [rounds, setRounds] = useState(DEFAULT_MATCH.rounds);
+  // Deathmatches with players in them right now, so a new player can pick
+  // the same settings and land in the same room.
+  const [openMatches, setOpenMatches] = useState<OpenMatch[]>([]);
+  useEffect(() => {
+    if (mode !== 'deathmatch') return;
+    let cancelled = false;
+    const load = () =>
+      listOpenDeathmatches()
+        .then((m) => {
+          if (!cancelled) setOpenMatches(m);
+        })
+        .catch(() => undefined);
+    void load();
+    const interval = setInterval(load, 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [mode]);
 
   const selectedTank = TANK_CATALOG.find((t) => t.id === tankId) ?? TANK_CATALOG[0];
 
@@ -56,6 +100,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
         country: selectedTank.country,
         tankId,
         controlScheme,
+        match: { mode, killTarget, rounds },
       },
       null,
     );
@@ -104,8 +149,9 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
             fontSize: '0.9rem',
           }}
         >
-          Fight the boss with other players. Pick your tank, country, and
-          controls.
+          {mode === 'boss'
+            ? 'Team up with other players against the boss.'
+            : 'Every tank for itself. First to the kill target wins the round.'}
         </p>
 
         {/* Name */}
@@ -131,6 +177,99 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
             outline: 'none',
           }}
         />
+
+        {/* Mode */}
+        <div style={{ marginTop: '1.1rem' }}>
+          <div style={{ fontSize: '0.8rem', marginBottom: '0.4rem', opacity: 0.75 }}>
+            Mode
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            {(
+              [
+                { id: 'boss' as GameMode, label: 'Boss Raid', desc: 'Everyone vs the boss' },
+                { id: 'deathmatch' as GameMode, label: 'Deathmatch', desc: 'Players vs players' },
+              ]
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={m.id === mode}
+                onClick={() => setMode(m.id)}
+                style={optionStyle(m.id === mode, { flex: 1, padding: '0.7rem', textAlign: 'left' })}
+              >
+                <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{m.label}</div>
+                <div style={{ fontSize: '0.72rem', opacity: 0.7, marginTop: '0.2rem' }}>{m.desc}</div>
+              </button>
+            ))}
+          </div>
+
+          {mode === 'deathmatch' && (
+            <div style={{ marginTop: '0.8rem', display: 'grid', gap: '0.7rem' }}>
+              <div>
+                <div style={{ fontSize: '0.75rem', marginBottom: '0.35rem', opacity: 0.65 }}>
+                  Kills to win a round
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  {KILL_TARGETS.map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={k === killTarget}
+                      onClick={() => setKillTarget(k)}
+                      style={optionStyle(k === killTarget, { flex: 1, padding: '0.5rem 0', fontWeight: 700 })}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: '0.75rem', marginBottom: '0.35rem', opacity: 0.65 }}>
+                  Rounds
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  {ROUND_OPTIONS.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={r === rounds}
+                      onClick={() => setRounds(r)}
+                      style={optionStyle(r === rounds, { flex: 1, padding: '0.5rem 0', fontWeight: 600 })}
+                    >
+                      {roundsLabel(r)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ fontSize: '0.72rem', opacity: 0.6, lineHeight: 1.5 }}>
+                {openMatches.length === 0
+                  ? 'No deathmatch running right now. You\'ll start one; players who pick the same settings join you.'
+                  : 'Playing now (tap to use the same settings):'}
+              </div>
+              {openMatches.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  {openMatches.map((m) => {
+                    const active = m.killTarget === killTarget && m.rounds === rounds;
+                    return (
+                      <button
+                        key={`${m.killTarget}:${m.rounds}`}
+                        type="button"
+                        onClick={() => {
+                          setKillTarget(m.killTarget);
+                          setRounds(m.rounds);
+                        }}
+                        style={optionStyle(active, { padding: '0.4rem 0.6rem', fontSize: '0.75rem' })}
+                      >
+                        First to {m.killTarget} · {roundsLabel(m.rounds)} · {m.players}{' '}
+                        {m.players === 1 ? 'player' : 'players'}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Tank picker */}
         <div style={{ marginTop: '1.1rem' }}>

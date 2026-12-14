@@ -111,6 +111,11 @@ interface NorthKoreaModelProps {
     hp: number;
     alive: boolean;
   } | null;
+  /**
+   * Deathmatch: respawn at a random spot each time instead of the fixed
+   * spot next to the boss, so nobody can camp a player's respawn point.
+   */
+  randomRespawn?: boolean;
 }
 
 const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
@@ -138,6 +143,7 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
   onPlayerDamage,
   onIncomingHit,
   serverSelfState = null,
+  randomRespawn = false,
 }) => {
   // Track which pickup ids we've already requested to avoid hammering the
   // backend during the ~200ms it takes the broadcast to remove a taken pickup.
@@ -262,8 +268,18 @@ const NorthKoreaModel: React.FC<NorthKoreaModelProps> = ({
     // Respawn: server flipped us back to alive
     if (playerDestroyed && serverSelfState.alive) {
       setPlayerDestroyed(false);
-      setPlayerPosition(spawnInfo.position.clone());
-      setPlayerRotation(spawnInfo.rotation);
+      if (randomRespawn) {
+        // Anywhere in the arena, facing the middle.
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 10 + Math.random() * 28;
+        const sx = Math.cos(angle) * radius;
+        const sz = Math.sin(angle) * radius;
+        setPlayerPosition(new THREE.Vector3(sx, -0.05, sz));
+        setPlayerRotation(Math.atan2(sz, -sx));
+      } else {
+        setPlayerPosition(spawnInfo.position.clone());
+        setPlayerRotation(spawnInfo.rotation);
+      }
     }
     // Death: server says we're dead but the local view hasn't flipped yet
     if (!playerDestroyed && !serverSelfState.alive) {

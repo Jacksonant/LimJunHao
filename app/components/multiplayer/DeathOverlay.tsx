@@ -15,11 +15,13 @@ import type { NetKill, NetPlayer } from '../../lib/multiplayer/types';
 interface DeathOverlayProps {
   lastKill: NetKill | null;
   players: NetPlayer[];
+  /** Callsigns by anonId (from room presence). */
+  names?: Record<string, string>;
 }
 
 const RESPAWN_SEC = 5;
 
-const DeathOverlay: React.FC<DeathOverlayProps> = ({ lastKill, players }) => {
+const DeathOverlay: React.FC<DeathOverlayProps> = ({ lastKill, players, names = {} }) => {
   // Local countdown, reset whenever a new death event arrives (by ts).
   const [countdown, setCountdown] = useState(RESPAWN_SEC);
 
@@ -34,6 +36,8 @@ const DeathOverlay: React.FC<DeathOverlayProps> = ({ lastKill, players }) => {
   const killerLabel = (() => {
     if (!lastKill) return "Destroyed";
     if (lastKill.killer === "boss") return "Destroyed by BOSS";
+    const name = names[lastKill.killer];
+    if (name) return `Destroyed by ${name}`;
     const p = players.find((x) => x.id === lastKill.killer);
     if (p) return `Destroyed by ${p.id.slice(0, 6)}`;
     return `Destroyed by ${lastKill.killer.slice(0, 6)}`;

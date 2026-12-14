@@ -5,6 +5,8 @@
 
 export type TankId = 'dprk' | 'usa' | 'russia' | 'china' | 'germany';
 export type ControlScheme = 'cs' | 'dota';
+/** boss: everyone vs the server boss. deathmatch: players vs players. */
+export type GameMode = 'boss' | 'deathmatch';
 export type ProjectileKind = 'shell' | 'bullet' | 'grenade' | 'ulti';
 
 // ---------- Broadcast payloads on room:{id}:state ----------
@@ -84,6 +86,23 @@ export interface NetKill {
   ts: number;          // unix ms
 }
 
+/** Deathmatch progress, sent inside NetBoss for deathmatch rooms. */
+export interface NetDeathmatch {
+  /** Kills needed to win a round. */
+  target: number;
+  /** Best of this many rounds. */
+  rounds: number;
+  /** Current round, from 1. */
+  round: number;
+  /** Rounds won so far this match, by anonId. */
+  wins: Record<string, number>;
+  phase: 'playing' | 'round_end' | 'match_end';
+  /** Seconds until the next round or match (0 while playing). */
+  left: number;
+  roundWinner: string | null;
+  matchWinner: string | null;
+}
+
 /** Boss state, broadcast by the backend boss loop. */
 export interface NetBoss {
   t: 'boss';
@@ -99,6 +118,9 @@ export interface NetBoss {
   kills?: NetKill[];
   /** Backend send time (unix ms); see NetTankUpdate.st. */
   st?: number;
+  /** Set for deathmatch rooms; the boss fields are then unused. */
+  mode?: GameMode;
+  dm?: NetDeathmatch;
 }
 
 export interface NetMatchEnd {

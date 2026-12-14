@@ -28,6 +28,8 @@ Responsibilities:
   and the existing projectile collision path handles impacts.
 - Respawn: 5s after a player's HP hits 0, restore them to full HP.
 - Garbage-collect rooms empty for > ROOM_IDLE_AFTER_SEC.
+- Deathmatch rooms (mode="deathmatch"): no boss; first to the kill target
+  wins the round, best of `rounds` wins the match, then a new match starts.
 """
 
 from __future__ import annotations
@@ -110,6 +112,16 @@ BOSS_AIM_THRESHOLD = 0.2       # ~11.5° — must aim this closely to fire
 BOSS_ADVANCE_DIST = 8.0        # advance toward target if further than this
 BOSS_RETREAT_DIST = 4.0        # back up if closer than this
 BOSS_BOUNDARY = 45.0           # boss boundary clamp (matches original)
+
+# Deathmatch: players fight each other, no boss. A round ends when someone
+# reaches the room's kill target; the match is best of `rounds`.
+DM_ROUND_END_SEC = 6.0         # scoreboard between rounds
+DM_MATCH_END_SEC = 12.0        # final results before a new match starts
+
+# Local testing only: a backend run on a laptop sets this to "countdown" so
+# it only serves rooms with that status, which the live server and the site
+# never use. Two servers on the same room make the boss jump.
+ROOM_STATUSES = os.environ.get("GAME_ROOM_STATUSES", "lobby,active")
 
 
 # ---------- Dataclasses ----------
@@ -219,6 +231,21 @@ class Room:
     # Transient — drained each broadcast cycle.
     pending_kills: List[dict] = field(default_factory=list)
     pending_shoots: List[dict] = field(default_factory=list)
+    # "boss" (co-op vs the boss) or "deathmatch" (players vs players).
+    mode: str = "boss"
+    kill_target: int = 10
+    rounds: int = 1
+    # Deathmatch progress.
+    dm_round: int = 1
+    dm_round_wins: Dict[str, int] = field(default_factory=dict)
+    dm_phase: str = "playing"  # playing | round_end | match_end
+    dm_phase_until: float = 0.0
+    dm_round_winner: Optional[str] = None
+    dm_match_winner: Optional[str] = None
+
+    @property
+    def is_deathmatch(self) -> bool:
+        return self.mode == "deathmatch"
 
     # Convenience
     @property
@@ -440,7 +467,53 @@ class BossLoop:
         if broadcast_messages:
             await self._broadcast_batch(broadcast_messages)
 
+    def _reset_round_stats(self, room: Room) -> None:
+        for p in room.players.values():
+            p.kills = 0
+            p.deaths = 0
+            p.damage_dealt = 0
+            p.hp = p.max_hp
+            p.alive = True
+            p.died_at = None
+
+    def _tick_deathmatch(self, room: Room, now: float) -> None:
+        if room.dm_phase == "playing" or now < room.dm_phase_until:
+            return
+        if room.dm_phase == "round_end":
+            room.dm_round += 1
+        else:  # match_end: start a fresh match with the same settings
+            room.dm_round = 1
+            room.dm_round_wins.clear()
+            room.dm_match_winner = None
+        room.dm_phase = "playing"
+        room.dm_round_winner = None
+        room.pickups.clear()
+        self._reset_round_stats(room)
+        logger.info("Deathmatch room %s: round %d starts", room.id, room.dm_round)
+
+    def _end_deathmatch_round(self, room: Room, winner_id: str, now: float) -> None:
+        room.dm_round_wins[winner_id] = room.dm_round_wins.get(winner_id, 0) + 1
+        room.dm_round_winner = winner_id
+        wins = room.dm_round_wins[winner_id]
+        # Best of N: over once someone can't be caught, or all rounds played.
+        if wins * 2 > room.rounds or room.dm_round >= room.rounds:
+            present = [pid for pid in room.players if pid in room.dm_round_wins]
+            # Most round wins; a tie goes to whoever won the last round.
+            room.dm_match_winner = max(
+                present or [winner_id],
+                key=lambda pid: (room.dm_round_wins.get(pid, 0), pid == winner_id),
+            )
+            room.dm_phase = "match_end"
+            room.dm_phase_until = now + DM_MATCH_END_SEC
+        else:
+            room.dm_phase = "round_end"
+            room.dm_phase_until = now + DM_ROUND_END_SEC
+        logger.info("Deathmatch room %s: round %d won by %s", room.id, room.dm_round, winner_id)
+
     def _tick_room(self, room: Room, now: float) -> None:
+        if room.is_deathmatch:
+            self._tick_deathmatch(room, now)
+
         # Boss death/restart
         if not room.state.alive:
             if room.state.died_at and now - room.state.died_at >= MATCH_END_LINGER_SEC:
@@ -476,7 +549,7 @@ class BossLoop:
         # app/components/three/EnemyTank.tsx (the original single-player
         # AI). Stages: face target → check facing → advance/retreat →
         # fire shells + MG when aim is locked AND in line of sight.
-        if room.state.alive and room.player_count > 0:
+        if room.state.alive and room.player_count > 0 and not room.is_deathmatch:
             target = self._pick_boss_target(room, now)
             if target is not None:
                 # 1. FACE PLAYER. The original computes the target rotation
@@ -723,8 +796,8 @@ class BossLoop:
             room_resp = await self._http.get(
                 f"{self.supabase_url}/rest/v1/game_rooms",
                 params={
-                    "select": "id",
-                    "status": "in.(lobby,active)",
+                    "select": "id,mode,kill_target,rounds",
+                    "status": f"in.({ROOM_STATUSES})",
                     "order": "created_at.asc",
                 },
                 headers=headers,
@@ -733,6 +806,7 @@ class BossLoop:
                 return
             room_rows = room_resp.json() or []
             active_room_ids = {r["id"] for r in room_rows}
+            settings_by_room = {r["id"]: r for r in room_rows}
 
             # Bulk player fetch
             rows_by_room: Dict[str, List[dict]] = {}
@@ -766,8 +840,12 @@ class BossLoop:
                 room = self._rooms.get(rid)
                 if room is None:
                     room = Room(id=rid)
+                    cfg = settings_by_room.get(rid) or {}
+                    room.mode = "deathmatch" if cfg.get("mode") == "deathmatch" else "boss"
+                    room.kill_target = max(1, min(50, int(cfg.get("kill_target") or 10)))
+                    room.rounds = max(1, min(9, int(cfg.get("rounds") or 1)))
                     self._rooms[rid] = room
-                    logger.info("New room tracked: %s", rid)
+                    logger.info("New room tracked: %s (%s)", rid, room.mode)
                     # Subscribe to this room's state channel so we receive
                     # tank position broadcasts for boss AI targeting.
                     await self._subscribe_room_state(room)
@@ -852,6 +930,21 @@ class BossLoop:
         payload = room.state.to_wire()
         payload["pickups"] = [p.to_wire() for p in room.pickups.values()]
         payload["players"] = [p.to_wire() for p in room.players.values()]
+        if room.is_deathmatch:
+            payload["mode"] = "deathmatch"
+            left = 0
+            if room.dm_phase != "playing":
+                left = max(0, math.ceil(room.dm_phase_until - time.time()))
+            payload["dm"] = {
+                "target": room.kill_target,
+                "rounds": room.rounds,
+                "round": room.dm_round,
+                "wins": dict(room.dm_round_wins),
+                "phase": room.dm_phase,
+                "left": left,
+                "roundWinner": room.dm_round_winner,
+                "matchWinner": room.dm_match_winner,
+            }
         # Drain any pending kill events into this broadcast. Kill events
         # are transient AND change the hash, so they always force a send.
         has_kills = bool(room.pending_kills)
@@ -949,7 +1042,7 @@ class BossLoop:
         room = self._rooms.get(room_id)
         if not room:
             return {"hp": 0, "max": 0, "alive": False, "error": "unknown_room"}
-        if room.state.alive and amount > 0:
+        if room.state.alive and amount > 0 and not room.is_deathmatch:
             room.state.hp = max(0, room.state.hp - amount)
             # Credit damage to shooter
             p = room.players.get(from_id)
@@ -981,6 +1074,17 @@ class BossLoop:
         victim = room.players.get(to_id)
         if not victim:
             return {"ok": False, "error": "unknown_victim"}
+        # Deathmatch: no boss, no damage between rounds, attacker must be alive.
+        if room.is_deathmatch:
+            attacker = room.players.get(from_id)
+            if (
+                room.dm_phase != "playing"
+                or from_id == "boss"
+                or from_id == to_id
+                or attacker is None
+                or not attacker.alive
+            ):
+                return {"ok": True, "hp": victim.hp, "alive": victim.alive, "killed": False}
         if not victim.alive or amount <= 0:
             return {
                 "ok": True,
@@ -1007,6 +1111,8 @@ class BossLoop:
                 killer = room.players.get(from_id)
                 if killer and from_id != to_id:
                     killer.kills += 1
+                    if room.is_deathmatch and killer.kills >= room.kill_target:
+                        self._end_deathmatch_round(room, from_id, time.time())
             room.pending_kills.append({
                 "killer": from_id or "boss",
                 "victim": to_id,
@@ -1070,6 +1176,7 @@ class BossLoop:
             "rooms": [
                 {
                     "id": r.id,
+                    "mode": r.mode,
                     "players": r.player_count,
                     "alive_players": sum(1 for p in r.players.values() if p.alive),
                     "boss": r.state.to_dict(),

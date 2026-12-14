@@ -15,7 +15,8 @@ import VoicePanel from "./multiplayer/VoicePanel";
 import KillFeed from "./multiplayer/KillFeed";
 import DeathOverlay from "./multiplayer/DeathOverlay";
 import MatchEndStats from "./multiplayer/MatchEndStats";
-import { useRoom } from "../lib/multiplayer/useRoom";
+import { DeathmatchResults, DeathmatchScoreBar } from "./multiplayer/DeathmatchHUD";
+import { useRoom, type MatchSettings } from "../lib/multiplayer/useRoom";
 import { useStateChannel } from "../lib/multiplayer/useStateChannel";
 import { useChat } from "../lib/multiplayer/useChat";
 import { useVoice } from "../lib/multiplayer/useVoice";
@@ -68,6 +69,9 @@ const NorthKorea: React.FC = () => {
   // null = mode not chosen yet, false = offline, true = online
   const [multiplayerMode, setMultiplayerMode] = useState<boolean | null>(null);
   const room = useRoom();
+  // Mode picked in the lobby: boss raid or deathmatch (with its rules).
+  const [matchSettings, setMatchSettings] = useState<MatchSettings | null>(null);
+  const isDeathmatch = multiplayerMode === true && matchSettings?.mode === "deathmatch";
   const anonId = typeof window !== "undefined" ? getAnonId() : "";
 
   // Inbound projectile queue drained by NorthKoreaModel each frame. Kept
@@ -121,9 +125,11 @@ const NorthKorea: React.FC = () => {
   const handleKills = (kills: NetKill[]) => {
     setRecentKills((prev) => [...prev, ...kills].slice(-8));
     // Every tank death gets the explosion sound: full volume when it's
-    // you, a bit quieter for a teammate.
+    // you, a bit quieter for a teammate. Your own death also gets the
+    // scream, as at the end of an offline match.
     for (const k of kills) {
       playExplosionSound(k.victim === anonId ? 1 : 0.6);
+      if (k.victim === anonId) playScreamSound();
     }
   };
   useEffect(() => {
@@ -150,7 +156,11 @@ const NorthKorea: React.FC = () => {
       enabled: multiplayerMode && isPlaying,
     },
   );
-  const remoteBossState = stateChannel.boss;
+  // Deathmatch rooms reuse the boss broadcast for the roster and scores but
+  // have no boss.
+  const remoteBossState = isDeathmatch ? null : stateChannel.boss;
+  const dmState = isDeathmatch ? stateChannel.boss?.dm ?? null : null;
+  const dmIntermission = !!dmState && dmState.phase !== "playing";
   const showScoreboard = !!remoteBossState && remoteBossState.hp <= 0;
 
   // Latest server-authoritative view of the local player (hp, alive, kills,
@@ -305,10 +315,16 @@ const NorthKorea: React.FC = () => {
   // free plan sleeps after 15 min idle and the first request through the
   // Netlify function times out (~30s) while it boots.
   const [serverAwake, setServerAwake] = useState(false);
+  // Gave up after 4 minutes; the note then offers Retry (bumps wakeRun).
+  const [wakeFailed, setWakeFailed] = useState(false);
+  const [wakeRun, setWakeRun] = useState(0);
+  const [wakeStartedAt, setWakeStartedAt] = useState(0);
   useEffect(() => {
     if (!multiplayerMode) return;
     let cancelled = false;
     const deadline = Date.now() + 4 * 60_000;
+    setWakeFailed(false);
+    setWakeStartedAt(Date.now());
     const attempt = async () => {
       while (!cancelled && Date.now() < deadline) {
         try {
@@ -323,12 +339,36 @@ const NorthKorea: React.FC = () => {
         }
         await new Promise((r) => setTimeout(r, 3000));
       }
+      if (!cancelled) setWakeFailed(true);
     };
     void attempt();
     return () => {
       cancelled = true;
     };
-  }, [multiplayerMode]);
+  }, [multiplayerMode, wakeRun]);
+  // Seconds spent waiting for the server, for the note (ticks once a second).
+  const [, setWaitTick] = useState(0);
+  const waitingForServer =
+    isPlaying && multiplayerMode === true && room.status === "joined" && !stateChannel.boss;
+  useEffect(() => {
+    if (!waitingForServer) return;
+    const t = setInterval(() => setWaitTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [waitingForServer]);
+  // A hover on Online starts waking the server a moment before the click.
+  const prewokeRef = useRef(false);
+  const prewakeServer = () => {
+    if (prewokeRef.current) return;
+    prewokeRef.current = true;
+    void fetch("/api/boss/health", { cache: "no-store" }).catch(() => undefined);
+  };
+  const leaveOnlineMatch = () => {
+    void room.leave();
+    setLobbyComplete(false);
+    setMatchSettings(null);
+    setMultiplayerMode(null);
+    setRecentKills([]);
+  };
 
   // Server-warm ping: Render Free sleeps the backend after 15 min of
   // idle. While someone is actively playing we ping /api/boss/health
@@ -375,7 +415,7 @@ const NorthKorea: React.FC = () => {
   const playScreamSound = () => {
     const audio = new Audio("/assets/audio/scream.mp3");
     audio.volume = 0.7;
-    audio.play();
+    void audio.play().catch(() => undefined);
   };
 
   // Sound effects are loaded once and reused. Collision and turning code
@@ -698,6 +738,8 @@ const NorthKorea: React.FC = () => {
               {/* Online — gated behind NEXT_PUBLIC_ENABLE_ONLINE=1 */}
               <button
                 disabled={!ONLINE_ENABLED}
+                onPointerEnter={ONLINE_ENABLED ? prewakeServer : undefined}
+                onFocus={ONLINE_ENABLED ? prewakeServer : undefined}
                 onClick={() => {
                   if (ONLINE_ENABLED) setMultiplayerMode(true);
                 }}
@@ -720,7 +762,7 @@ const NorthKorea: React.FC = () => {
               >
                 Online
                 <div style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: 4 }}>
-                  {ONLINE_ENABLED ? "Multiplayer vs Boss" : "Coming Soon"}
+                  {ONLINE_ENABLED ? "Boss raid or deathmatch" : "Coming Soon"}
                 </div>
               </button>
             </div>
@@ -733,6 +775,7 @@ const NorthKorea: React.FC = () => {
         <LobbyOverlay
           onReady={(opts) => {
             setSelfTankId(opts.tankId);
+            setMatchSettings(opts.match);
             setLobbyComplete(true);
             void room.join(opts);
             // DEPLOY already was the click: go straight into the match.
@@ -799,6 +842,34 @@ const NorthKorea: React.FC = () => {
             <p style={{ fontSize: "1.1rem", opacity: 0.9 }}>
               Click to resume
             </p>
+            {matchSettings && (
+              <p style={{ fontSize: "0.9rem", opacity: 0.6, marginTop: "0.4rem" }}>
+                {matchSettings.mode === "deathmatch"
+                  ? `Deathmatch · first to ${matchSettings.killTarget} · ${
+                      matchSettings.rounds === 1 ? "1 round" : `best of ${matchSettings.rounds}`
+                    }`
+                  : "Boss raid"}
+              </p>
+            )}
+            {/* Leave the room to pick another mode or settings */}
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                leaveOnlineMatch();
+              }}
+              style={{
+                marginTop: "1.4rem",
+                padding: "0.6rem 1.4rem",
+                borderRadius: 10,
+                border: "1px solid rgba(255,255,255,0.35)",
+                background: "rgba(255,255,255,0.08)",
+                color: "white",
+                fontSize: "0.95rem",
+                cursor: "pointer",
+              }}
+            >
+              Leave match
+            </button>
           </div>
         </div>
       )}
@@ -828,6 +899,7 @@ const NorthKorea: React.FC = () => {
             key={gameKey}
             multiplayerMode={multiplayerMode}
             remoteBoss={remoteBossState}
+            randomRespawn={isDeathmatch}
             remoteTanksRef={stateChannel.remoteTanksRef}
             remotePlayersRef={stateChannel.playersRef}
             selfAnonId={anonId}
@@ -842,7 +914,7 @@ const NorthKorea: React.FC = () => {
             onPlayerDamage={reportPlayerDamage}
             onIncomingHit={reportIncomingHit}
             serverSelfState={serverSelfState ? { hp: serverSelfState.hp, alive: serverSelfState.alive } : null}
-            isActive={isPlaying && !gameOver && !showScoreboard}
+            isActive={isPlaying && !gameOver && !showScoreboard && !dmIntermission}
             onPositionsUpdate={(playerPos, enemyPos) => {
               setPlayerPosition(playerPos);
               setEnemyPosition(enemyPos);
@@ -906,9 +978,11 @@ const NorthKorea: React.FC = () => {
               inline
               playerPosition={playerPosition}
               enemyPosition={
-                multiplayerMode && remoteBossState
-                  ? new THREE.Vector3(remoteBossState.p[0], 0, remoteBossState.p[2])
-                  : enemyPosition
+                !multiplayerMode
+                  ? enemyPosition
+                  : remoteBossState
+                    ? new THREE.Vector3(remoteBossState.p[0], 0, remoteBossState.p[2])
+                    : null
               }
               boundaryLimit={48}
               alliesRef={multiplayerMode ? stateChannel.remoteTanksRef : undefined}
@@ -935,8 +1009,8 @@ const NorthKorea: React.FC = () => {
           </div>
         )}
 
-        {/* Boss not here yet: the game server is still waking up */}
-        {isPlaying && multiplayerMode && room.status === "joined" && !remoteBossState && (
+        {/* No word from the game server yet: it's still waking up */}
+        {waitingForServer && (
           <div
             className="tank-waking"
             style={{
@@ -950,13 +1024,60 @@ const NorthKorea: React.FC = () => {
               background: "rgba(0,0,0,0.5)",
               color: "rgba(255,255,255,0.85)",
               fontSize: "12px",
+              pointerEvents: wakeFailed ? "auto" : "none",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {wakeFailed ? (
+              <>
+                The game server didn&apos;t wake up.{" "}
+                <button
+                  onClick={() => setWakeRun((n) => n + 1)}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    color: "#5ab0ff",
+                    font: "inherit",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                >
+                  Retry
+                </button>
+              </>
+            ) : serverAwake ? (
+              isDeathmatch ? "Joining the match…" : "Boss incoming…"
+            ) : (
+              // The free server sleeps when nobody plays; waking takes ~1 min.
+              `Waking the game server (it sleeps when idle, about 1 min)… ${Math.max(
+                0,
+                Math.round((Date.now() - wakeStartedAt) / 1000),
+              )}s`
+            )}
+          </div>
+        )}
+
+        {/* Deathmatch with nobody to fight yet */}
+        {isPlaying && isDeathmatch && dmState && !dmIntermission && stateChannel.players.length < 2 && (
+          <div
+            className="tank-waking"
+            style={{
+              position: "absolute",
+              top: "72px",
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 21,
+              padding: "4px 12px",
+              borderRadius: "999px",
+              background: "rgba(0,0,0,0.5)",
+              color: "rgba(255,255,255,0.85)",
+              fontSize: "12px",
               pointerEvents: "none",
               whiteSpace: "nowrap",
             }}
           >
-            {serverAwake
-              ? "Boss incoming…"
-              : "Waking the game server… the boss joins in a moment"}
+            Waiting for opponents with the same settings…
           </div>
         )}
 
@@ -996,10 +1117,11 @@ const NorthKorea: React.FC = () => {
         )}
 
         {/* Death overlay: server says we're dead, show respawn countdown */}
-        {isPlaying && serverSelfState && !serverSelfState.alive && !showScoreboard && (
+        {isPlaying && serverSelfState && !serverSelfState.alive && !showScoreboard && !dmIntermission && (
           <DeathOverlay
             lastKill={recentKills.filter((k) => k.victim === anonId).slice(-1)[0] ?? null}
             players={stateChannel.players}
+            names={Object.fromEntries(room.players.map((p) => [p.anonId, p.name]))}
           />
         )}
 
@@ -1013,10 +1135,20 @@ const NorthKorea: React.FC = () => {
           />
         )}
 
+        {/* Deathmatch: results between rounds and after the match */}
+        {isPlaying && dmState && dmIntermission && (
+          <DeathmatchResults
+            dm={dmState}
+            players={stateChannel.players}
+            presence={room.players}
+            selfAnonId={anonId}
+          />
+        )}
+
       </div>
 
       {/* Joystick and fire buttons (touch screens only) */}
-      {isTouch && isPlaying && !gameOver && !showScoreboard && (
+      {isTouch && isPlaying && !gameOver && !showScoreboard && !dmIntermission && (
         <TouchControls online={multiplayerMode === true} />
       )}
 
@@ -1070,8 +1202,19 @@ const NorthKorea: React.FC = () => {
         </div>
       )}
 
-      {/* Boss / enemy health — slim bar, top centre */}
-      {isPlaying && (() => {
+      {/* Deathmatch score — same spot as the boss bar */}
+      {isPlaying && dmState && (
+        <DeathmatchScoreBar
+          dm={dmState}
+          players={stateChannel.players}
+          presence={room.players}
+          selfAnonId={anonId}
+        />
+      )}
+
+      {/* Boss / enemy health — slim bar, top centre. Online it waits for the
+          real boss, so it doesn't sit at full HP while the server wakes. */}
+      {isPlaying && (!multiplayerMode || remoteBossState) && (() => {
         // In multiplayer mode the bar mirrors the authoritative boss HP from
         // the backend broadcast. Falls back to the local enemy HP otherwise.
         const max = multiplayerMode

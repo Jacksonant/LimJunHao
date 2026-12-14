@@ -82,7 +82,11 @@ const BossTank = forwardRef<THREE.Group, BossTankProps>(({ boss }, ref) => {
     traceRemote('boss', pose.p[0], pose.p[2]);
   });
 
-  const alive = boss ? boss.hp > 0 : true;
+  // Nothing until the game server sends the real boss. A placeholder boss
+  // that never moved or fired looked like the boss "not spawning" while
+  // the server was still waking up.
+  if (!boss) return null;
+  const alive = boss.hp > 0;
   const hullColor = alive ? '#2a0a0a' : '#0a0a0a';
   const accentColor = alive ? '#1a0505' : '#050505';
   const trackColor = '#050505';

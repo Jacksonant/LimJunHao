@@ -20,7 +20,7 @@ import {
 interface MinimapProps {
   playerPosition: THREE.Vector3;
   /** Enemy dot: the AI tank offline, the boss online. */
-  enemyPosition: THREE.Vector3;
+  enemyPosition: THREE.Vector3 | null;
   boundaryLimit: number;
   /** Other players (online mode). Live map, sampled ~10Hz. */
   alliesRef?: { current: Map<string, RemoteTankBuffer> };
@@ -94,7 +94,7 @@ const Minimap: React.FC<MinimapProps> = ({
   // Shift the grid opposite to our movement so it scrolls under us.
   const gridOffsetX = half - cx * px;
   const gridOffsetZ = half - cz * px;
-  const enemy = projectPinned(enemyPosition.x, enemyPosition.z);
+  const enemy = enemyPosition ? projectPinned(enemyPosition.x, enemyPosition.z) : null;
 
   const dot = (
     color: string,
@@ -182,7 +182,7 @@ const Minimap: React.FC<MinimapProps> = ({
       ))}
 
       {/* Enemy / boss */}
-      <div style={dot(ENEMY_COLOR, 10, enemy, 2, '0 0 8px rgba(255, 59, 48, 0.6)')} />
+      {enemy && <div style={dot(ENEMY_COLOR, 10, enemy, 2, '0 0 8px rgba(255, 59, 48, 0.6)')} />}
 
       {/* You — always in the centre */}
       <div style={dot(SELF_COLOR, 10, { left: half, top: half }, 3, '0 0 4px rgba(0, 0, 0, 0.5)')} />

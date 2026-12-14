@@ -18,17 +18,31 @@ import { useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { getSupabase } from '../supabaseClient';
 import { getAnonId } from '../anonId';
-import type { ControlScheme, PresenceTank, TankId } from './types';
+import type { ControlScheme, GameMode, PresenceTank, TankId } from './types';
+
+/** What kind of room to join. Deathmatch rooms also fix the win rules. */
+export interface MatchSettings {
+  mode: GameMode;
+  /** Deathmatch: kills to win a round. */
+  killTarget: number;
+  /** Deathmatch: best of this many rounds. */
+  rounds: number;
+}
 
 export interface RoomJoinOptions {
   name: string;
   country: string;
   tankId: TankId;
   controlScheme: ControlScheme;
+  match: MatchSettings;
 }
+
+export const DEFAULT_MATCH: MatchSettings = { mode: 'boss', killTarget: 10, rounds: 1 };
 
 export interface RoomState {
   roomId: string | null;
+  /** Settings of the joined room (null before joining). */
+  match: MatchSettings | null;
   status: 'idle' | 'connecting' | 'joined' | 'error';
   error: string | null;
   players: PresenceTank[]; // everyone in the room, including self
@@ -37,6 +51,7 @@ export interface RoomState {
 
 const initialState: RoomState = {
   roomId: null,
+  match: null,
   status: 'idle',
   error: null,
   players: [],
@@ -47,21 +62,26 @@ const initialState: RoomState = {
 const ROOM_PLAYER_CAP = 8;
 
 /**
- * Finds a room with capacity (player_count < ROOM_PLAYER_CAP), or creates
- * a new one if all existing rooms are full or none exist.
+ * Finds a room with the same mode (and, for deathmatch, the same kill
+ * target and rounds) that has capacity (player_count < ROOM_PLAYER_CAP),
+ * or creates a new one if all such rooms are full or none exist.
  *
  * Multi-room scaling: thousands of users can play concurrently because each
  * room is independent (own boss, own broadcast topic, own player set).
  */
-async function findOrCreateRoom(): Promise<string> {
+async function findOrCreateRoom(match: MatchSettings): Promise<string> {
   const supabase = getSupabase();
 
-  // Pull the active rooms + their player counts in two cheap queries.
-  const { data: rooms, error: selectErr } = await supabase
+  // Pull the matching rooms + their player counts in two cheap queries.
+  let query = supabase
     .from('game_rooms')
     .select('id')
     .in('status', ['lobby', 'active'])
-    .order('created_at', { ascending: true });
+    .eq('mode', match.mode);
+  if (match.mode === 'deathmatch') {
+    query = query.eq('kill_target', match.killTarget).eq('rounds', match.rounds);
+  }
+  const { data: rooms, error: selectErr } = await query.order('created_at', { ascending: true });
 
   if (selectErr) throw selectErr;
 
@@ -91,7 +111,12 @@ async function findOrCreateRoom(): Promise<string> {
   // No room with capacity → create a new one.
   const { data: created, error: insertErr } = await supabase
     .from('game_rooms')
-    .insert({ status: 'lobby' })
+    .insert({
+      status: 'lobby',
+      mode: match.mode,
+      kill_target: match.killTarget,
+      rounds: match.rounds,
+    })
     .select('id')
     .single();
 
@@ -111,32 +136,36 @@ export function useRoom() {
 
   const leave = async () => {
     const supabase = getSupabase();
-
-    if (channelRef.current) {
-      try {
-        await channelRef.current.untrack();
-      } catch {
-        /* ignore */
-      }
-      try {
-        await supabase.removeChannel(channelRef.current);
-      } catch {
-        /* ignore */
-      }
-      channelRef.current = null;
-    }
-
-    if (playerRowIdRef.current) {
-      try {
-        await supabase.from('game_players').delete().eq('id', playerRowIdRef.current);
-      } catch {
-        /* ignore */
-      }
-      playerRowIdRef.current = null;
-    }
-
+    // Clear the refs first: the seat-restore check below runs on focus and
+    // would otherwise see the row gone mid-leave and insert it again.
+    const channel = channelRef.current;
+    const rowId = playerRowIdRef.current;
+    channelRef.current = null;
+    playerRowIdRef.current = null;
     roomIdRef.current = null;
     selfRef.current = null;
+
+    if (channel) {
+      try {
+        await channel.untrack();
+      } catch {
+        /* ignore */
+      }
+      try {
+        await supabase.removeChannel(channel);
+      } catch {
+        /* ignore */
+      }
+    }
+
+    if (rowId) {
+      try {
+        await supabase.from('game_players').delete().eq('id', rowId);
+      } catch {
+        /* ignore */
+      }
+    }
+
     setState(initialState);
   };
 
@@ -146,7 +175,7 @@ export function useRoom() {
     const anonId = getAnonId();
 
     try {
-      const roomId = await findOrCreateRoom();
+      const roomId = await findOrCreateRoom(opts.match);
       roomIdRef.current = roomId;
 
       // Insert the player row for this session (leaderboard + persistence).
@@ -222,6 +251,7 @@ export function useRoom() {
       const present = presentPlayers();
       setState({
         roomId,
+        match: opts.match,
         status: 'joined',
         error: null,
         players: present.some((p) => p.anonId === anonId) ? present : [...present, self],
@@ -233,6 +263,7 @@ export function useRoom() {
       void leave();
       setState({
         roomId: null,
+        match: null,
         status: 'error',
         error: message,
         players: [],
@@ -277,12 +308,22 @@ export function useRoom() {
   // long enough for timers to be throttled), put our row back when the
   // player returns so we keep our seat in this room.
   useEffect(() => {
+    // focus and visibilitychange usually fire together; one check at a time.
+    let restoring = false;
     const restoreRow = async () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible' || restoring) return;
       const rowId = playerRowIdRef.current;
       const roomId = roomIdRef.current;
       const self = selfRef.current;
       if (!rowId || !roomId || !self) return;
+      restoring = true;
+      try {
+        await restore(rowId, roomId, self);
+      } finally {
+        restoring = false;
+      }
+    };
+    const restore = async (rowId: string, roomId: string, self: PresenceTank) => {
       const supabase = getSupabase();
       const { data, error } = await supabase
         .from('game_players')
@@ -290,6 +331,8 @@ export function useRoom() {
         .eq('id', rowId)
         .maybeSingle();
       if (error || data) return;
+      // Left the room while we were checking: don't take the seat back.
+      if (playerRowIdRef.current !== rowId) return;
       const { data: row } = await supabase
         .from('game_players')
         .insert({
@@ -302,7 +345,13 @@ export function useRoom() {
         })
         .select('id')
         .single();
-      if (row?.id) playerRowIdRef.current = row.id;
+      if (!row?.id) return;
+      if (playerRowIdRef.current === rowId) {
+        playerRowIdRef.current = row.id;
+      } else {
+        // Left while inserting: give the seat back up.
+        await supabase.from('game_players').delete().eq('id', row.id);
+      }
     };
     const onVisible = () => void restoreRow();
     document.addEventListener('visibilitychange', onVisible);
@@ -314,4 +363,40 @@ export function useRoom() {
   }, []);
 
   return { ...state, join, leave };
+}
+
+export interface OpenMatch {
+  killTarget: number;
+  rounds: number;
+  players: number;
+}
+
+/**
+ * Deathmatch rooms that have players right now, grouped by settings, so
+ * the lobby can offer to join one instead of starting an empty match.
+ */
+export async function listOpenDeathmatches(): Promise<OpenMatch[]> {
+  const supabase = getSupabase();
+  const { data: rooms, error } = await supabase
+    .from('game_rooms')
+    .select('id,kill_target,rounds')
+    .in('status', ['lobby', 'active'])
+    .eq('mode', 'deathmatch');
+  if (error || !rooms?.length) return [];
+  const { data: players } = await supabase
+    .from('game_players')
+    .select('room_id')
+    .in('room_id', rooms.map((r) => r.id));
+  const counts = new Map<string, number>();
+  for (const p of players ?? []) counts.set(p.room_id, (counts.get(p.room_id) ?? 0) + 1);
+  const bySettings = new Map<string, OpenMatch>();
+  for (const r of rooms) {
+    const n = counts.get(r.id) ?? 0;
+    if (n === 0) continue;
+    const key = `${r.kill_target}:${r.rounds}`;
+    const prev = bySettings.get(key);
+    if (prev) prev.players += n;
+    else bySettings.set(key, { killTarget: r.kill_target, rounds: r.rounds, players: n });
+  }
+  return [...bySettings.values()].sort((a, b) => b.players - a.players);
 }

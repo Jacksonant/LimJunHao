@@ -438,7 +438,18 @@ body.show-native-cursor * {
   display: none;
 }
 
+/* Deathmatch score bar: the short layout is for phones only. */
+.dm-narrow {
+  display: none;
+}
+
 @media (hover: none) and (pointer: coarse) {
+  .dm-wide {
+    display: none !important;
+  }
+  .dm-narrow {
+    display: flex !important;
+  }
   /* The visible height, so the controls stay above the browser toolbar. */
   .tank-hero,
   .tank-hero-stage {
