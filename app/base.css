@@ -1,0 +1,39 @@
+/* Site-wide basics: keyboard focus and reduced motion. */
+
+/* Visible keyboard focus on dark and pale backgrounds. :focus-visible leaves
+   mouse clicks alone, as browsers already do. */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #5ab0ff;
+  outline-offset: 2px;
+}
+
+/* People who ask for less motion: stop decorative CSS animation and
+   transitions. The game canvas and the scroll-driven 3D run from JS, not CSS,
+   so they are not affected. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Shared animations. They live here because inline styles in the game and the
+   chat refer to them by name from more than one page. */
+@keyframes countdown-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.75; transform: scale(1.08); }
+}
+
+@keyframes chat-dot {
+  0%, 80%, 100% { opacity: 0.35; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-4px); }
+}

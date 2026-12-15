@@ -35,27 +35,61 @@ interface PhaseSpec {
   t0: number;
   t1: number;
   viewNum: number;
+  /** Index into CAPTIONS shown during this phase; null = no caption. */
+  cap: number | null;
+  /** Accessible name of the phase-bar button. */
+  aria: string;
 }
+
+// One caption per camera view (checked against screenshots of each
+// phase). Camera moves between views show no caption (soft fade out/in).
+// Only libraries imported by ScrollTankCanvas / ShowcaseTank are named:
+// three, @react-three/fiber (Canvas, useFrame) and @react-three/drei
+// (useGLTF).
+const CAPTIONS: { title: string; line: string }[] = [
+  {
+    title: 'Front',
+    line: 'Head-on view of the M1A2 SEPv2 Abrams: gun barrel, turret and hull front. Scroll moves the camera.',
+  },
+  {
+    title: 'Side profile',
+    line: 'The camera has swung to the side: tracks, road wheels, hull and the length of the gun.',
+  },
+  {
+    title: 'Rear',
+    line: 'From behind: the back of the hull and the turret above it.',
+  },
+  {
+    title: 'From above',
+    line: 'A high angle over the hull and turret. A Three.js and React Three Fiber scene driven by scroll.',
+  },
+];
 
 // Phase boundaries — MUST match FerrariStyle.timing in ShowcaseTank.tsx:
 //   entry 0.04, v1 0.26, v1_v2 0.08, v2 0.17, v2_v3 0.07,
 //   v3 0.20, v3_v4 0.06, v4 0.07, drive 0.05.
 // Cumulative boundaries below are pre-computed to avoid drift.
 const PHASES: PhaseSpec[] = [
-  { id: 'entry', label: 'LOAD',   t0: 0.00, t1: 0.04, viewNum: 0 },
-  { id: 'v1',    label: 'FRONT',  t0: 0.04, t1: 0.30, viewNum: 1 },
-  { id: 'v1v2',  label: 'PASS',   t0: 0.30, t1: 0.38, viewNum: 1 },
-  { id: 'v2',    label: 'SIDE',   t0: 0.38, t1: 0.55, viewNum: 2 },
-  { id: 'v2v3',  label: 'PASS',   t0: 0.55, t1: 0.62, viewNum: 2 },
-  { id: 'v3',    label: 'REAR',   t0: 0.62, t1: 0.82, viewNum: 3 },
-  { id: 'v3v4',  label: 'CLIMB',  t0: 0.82, t1: 0.88, viewNum: 3 },
-  { id: 'v4',    label: 'AERIAL', t0: 0.88, t1: 0.95, viewNum: 4 },
-  { id: 'drive', label: 'DRIVE',  t0: 0.95, t1: 1.00, viewNum: 0 },
+  { id: 'entry', label: 'LOAD',   t0: 0.00, t1: 0.04, viewNum: 0, cap: 0,    aria: 'Go to the start of the showcase' },
+  { id: 'v1',    label: 'FRONT',  t0: 0.04, t1: 0.30, viewNum: 1, cap: 0,    aria: 'Go to view 1: Front' },
+  { id: 'v1v2',  label: 'PASS',   t0: 0.30, t1: 0.38, viewNum: 1, cap: null, aria: 'Go to the camera move from Front to Side profile' },
+  { id: 'v2',    label: 'SIDE',   t0: 0.38, t1: 0.55, viewNum: 2, cap: 1,    aria: 'Go to view 2: Side profile' },
+  { id: 'v2v3',  label: 'PASS',   t0: 0.55, t1: 0.62, viewNum: 2, cap: null, aria: 'Go to the camera move from Side profile to Rear' },
+  { id: 'v3',    label: 'REAR',   t0: 0.62, t1: 0.82, viewNum: 3, cap: 2,    aria: 'Go to view 3: Rear' },
+  { id: 'v3v4',  label: 'CLIMB',  t0: 0.82, t1: 0.88, viewNum: 3, cap: null, aria: 'Go to the camera move from Rear to From above' },
+  { id: 'v4',    label: 'AERIAL', t0: 0.88, t1: 0.95, viewNum: 4, cap: 3,    aria: 'Go to view 4: From above' },
+  { id: 'drive', label: 'DRIVE',  t0: 0.95, t1: 1.00, viewNum: 0, cap: null, aria: 'Go to the finale: M1A2 SEPv2' },
 ];
+
+// Camera path ends at this fraction of the scroll range; the rest holds
+// the finale. Keep in sync with ScrollTankCanvas.tsx.
+const SHOWCASE_END = 0.86;
 
 const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const segmentsRef = useRef<(HTMLDivElement | null)[]>([]);
+  const segButtonsRef = useRef<(HTMLButtonElement | null)[]>([]);
+  const captionsRef = useRef<(HTMLDivElement | null)[]>([]);
   const cornersRef = useRef<(HTMLDivElement | null)[]>([]);
   // Finale HUD — big centre title + classification line.
   const finaleBlockRef = useRef<HTMLDivElement>(null);
@@ -72,7 +106,10 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
     const travel = rect.height - window.innerHeight;
     if (travel <= 0) return;
     const mid = (phase.t0 + phase.t1) / 2;
-    window.scrollTo({ top: stageTopAbs + mid * travel, behavior: 'smooth' });
+    window.scrollTo({
+      top: stageTopAbs + mid * SHOWCASE_END * travel,
+      behavior: 'smooth',
+    });
   };
 
   useEffect(() => {
@@ -84,7 +121,7 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
       if (node) {
         const rect = node.getBoundingClientRect();
         const travel = rect.height - window.innerHeight;
-        const raw = travel > 0 ? -rect.top / travel : 0;
+        const raw = travel > 0 ? -rect.top / travel / SHOWCASE_END : 0;
         const p = Math.max(0, Math.min(1, raw));
 
         // Gate whole-HUD visibility on lux-stage being in viewport.
@@ -123,6 +160,19 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
             seg.style.boxShadow = inPhase
               ? '0 0 10px rgba(125, 211, 252, 0.7)'
               : 'none';
+            const btn = segButtonsRef.current[i];
+            if (btn) {
+              if (inPhase) btn.setAttribute('aria-current', 'true');
+              else btn.removeAttribute('aria-current');
+            }
+          });
+
+          // Captions — fade (CSS transition) between views.
+          captionsRef.current.forEach((el, i) => {
+            if (!el) return;
+            el.style.opacity = phase.cap === i ? '1' : '0';
+            el.style.transform =
+              phase.cap === i ? 'translateY(0)' : 'translateY(8px)';
           });
 
           // Finale HUD — title fades in during the drive phase
@@ -172,6 +222,9 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
     return () => cancelAnimationFrame(raf);
   }, [stageRef]);
 
+  // Top 68px belongs to the fixed site menu: top brackets sit below it.
+  const bracketTop = 'max(3vh, 84px)';
+
   const bracketBase: React.CSSProperties = {
     position: 'absolute',
     width: '28px',
@@ -202,14 +255,14 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
       <div
         ref={(el) => { cornersRef.current[0] = el; }}
         style={{ ...bracketBase,
-          top: '3vh', left: '3vw',
+          top: bracketTop, left: '3vw',
           borderWidth: '1.5px 0 0 1.5px',
         }}
       />
       <div
         ref={(el) => { cornersRef.current[1] = el; }}
         style={{ ...bracketBase,
-          top: '3vh', right: '3vw',
+          top: bracketTop, right: '3vw',
           borderWidth: '1.5px 1.5px 0 0',
         }}
       />
@@ -227,6 +280,53 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
           borderWidth: '0 1.5px 1.5px 0',
         }}
       />
+
+      <style>{`
+        .lux-seg { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; justify-content: center; min-width: 12px; height: 28px; padding: 0 2px; border-radius: 8px; }
+        .lux-seg:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 1px; }
+        .lux-seg:hover > div { opacity: 1 !important; }
+        .lux-caption { position: absolute; bottom: 0; left: 0; right: 0; opacity: 0; transform: translateY(8px); transition: opacity 0.45s ease, transform 0.45s ease; }
+        .lux-caption-box { position: absolute; left: calc(3vw + 20px); bottom: 5vh; width: min(300px, 26vw); height: 120px; pointer-events: none; }
+        @media (hover: none) and (pointer: coarse) {
+          .lux-seg { min-width: 28px; min-height: 44px; height: 44px; padding: 0 1px; }
+          .lux-phase-bar { gap: 0 !important; padding: 6px 10px !important; }
+        }
+        @media (max-width: 640px) {
+          .lux-caption-box { left: 16px; right: 16px; width: auto; bottom: calc(4.2vh + 78px); height: 96px; }
+        }
+      `}</style>
+
+      {/* Per-view captions, bottom-left (above the phase bar on phones) */}
+      <div className="lux-caption-box" aria-live="polite">
+        {CAPTIONS.map((cap, i) => (
+          <div
+            key={cap.title}
+            className="lux-caption"
+            ref={(el) => { captionsRef.current[i] = el; }}
+          >
+            <div
+              style={{
+                fontSize: '1.4rem',
+                fontWeight: 600,
+                lineHeight: 1.2,
+                color: 'var(--lux-ink-primary)',
+              }}
+            >
+              {cap.title}
+            </div>
+            <div
+              style={{
+                marginTop: '6px',
+                fontSize: '15px',
+                lineHeight: 1.45,
+                color: 'var(--lux-ink-muted)',
+              }}
+            >
+              {cap.line}
+            </div>
+          </div>
+        ))}
+      </div>
 
       {/* Bottom-centre phase bar — click segments to jump */}
       <div
@@ -254,14 +354,10 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
             key={phase.id}
             type="button"
             onClick={() => jumpToPhase(phase.id)}
-            title={phase.label}
-            style={{
-              all: 'unset',
-              cursor: 'pointer',
-              padding: '6px 2px',
-              display: 'flex',
-              alignItems: 'center',
-            }}
+            className="lux-seg"
+            aria-label={phase.aria}
+            title={phase.aria.replace(/^Go to (the )?/, '')}
+            ref={(el) => { segButtonsRef.current[i] = el; }}
           >
             <div
               ref={(el) => { segmentsRef.current[i] = el; }}
@@ -298,7 +394,8 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
           style={{
             position: 'absolute',
             left: '50%',
-            bottom: '12vh',
+            top: 'max(14vh, 100px)', // above the tank, below the site menu
+            width: 'min(92vw, 640px)',
             transform: 'translateX(-50%)',
             display: 'flex',
             flexDirection: 'column',
@@ -313,8 +410,7 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
               fontSize: 'clamp(1.8rem, 3.6vw, 2.8rem)',
               fontWeight: 600,
               letterSpacing: '0.35em',
-              color: '#f8fafc',
-              textShadow: '0 2px 24px rgba(15, 23, 42, 0.6)',
+              color: 'var(--lux-ink-primary)',
               opacity: 0,
               transform: 'translateY(20px)',
               transition:
@@ -339,11 +435,10 @@ const LuxHUD: React.FC<LuxHUDProps> = ({ stageRef }) => {
           <div
             ref={finaleSubRef}
             style={{
-              fontSize: '0.72rem',
+              fontSize: '0.9rem',
               fontWeight: 500,
-              letterSpacing: '0.4em',
-              textTransform: 'uppercase',
-              color: 'rgba(248, 250, 252, 0.72)',
+              letterSpacing: '0.02em',
+              color: 'var(--lux-ink-muted)',
               opacity: 0,
               transform: 'translateY(14px)',
               transition:

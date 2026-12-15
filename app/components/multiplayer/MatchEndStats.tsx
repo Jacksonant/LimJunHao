@@ -19,11 +19,13 @@ interface MatchEndStatsProps {
   players: NetPlayer[];
   presence: PresenceTank[];
   selfAnonId: string;
+  /** Leave the match and go back to the menu. */
+  onLeave?: () => void;
 }
 
 const COUNTDOWN_SEC = 8;
 
-const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAnonId }) => {
+const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAnonId, onLeave }) => {
   const [countdown, setCountdown] = useState(COUNTDOWN_SEC);
   useEffect(() => {
     const interval = setInterval(() => {
@@ -56,13 +58,14 @@ const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAn
     >
       <div
         style={{
-          padding: '2rem 2.4rem',
+          padding: 'clamp(1.2rem, 4vw, 2rem) clamp(1rem, 4vw, 2.4rem)',
           borderRadius: '14px',
           background: 'rgba(15,15,15,0.95)',
           border: '1px solid rgba(255,255,255,0.18)',
           color: 'white',
-          minWidth: '480px',
-          maxWidth: '560px',
+          width: 'min(520px, 92vw)',
+          maxHeight: '92%',
+          overflowY: 'auto',
           boxShadow: '0 30px 80px rgba(0,0,0,0.6)',
         }}
       >
@@ -97,7 +100,7 @@ const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAn
             gridTemplateColumns: '1.6fr 0.7fr 0.7fr 1fr',
             gap: '0.5rem',
             padding: '0.4rem 0.7rem',
-            fontSize: '0.68rem',
+            fontSize: '0.75rem',
             letterSpacing: '0.1em',
             textTransform: 'uppercase',
             opacity: 0.55,
@@ -115,7 +118,7 @@ const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAn
           const isMvp = p.damageDealt === topDamage && topDamage > 0;
           const pres = presenceById.get(p.id);
           const tank = pres ? getTank(pres.tankId) : null;
-          const flag = tank?.flag ?? "🏴";
+          const flag = tank?.flag ?? "";
           const name = pres?.name ?? p.id.slice(0, 6);
           return (
             <div
@@ -151,7 +154,7 @@ const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAn
                   whiteSpace: 'nowrap',
                 }}
               >
-                <span style={{ fontSize: '1.05rem' }}>{flag}</span>
+                {flag && <span style={{ fontSize: '1.05rem' }}>{flag}</span>}
                 <span
                   style={{
                     fontWeight: isMvp ? 800 : isSelf ? 700 : 500,
@@ -168,7 +171,7 @@ const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAn
                     <span
                       style={{
                         marginLeft: '0.4rem',
-                        fontSize: '0.65rem',
+                        fontSize: '0.75rem',
                         padding: '0 0.35rem',
                         borderRadius: '3px',
                         background: '#ffcc33',
@@ -229,6 +232,26 @@ const MatchEndStats: React.FC<MatchEndStatsProps> = ({ players, presence, selfAn
           </span>{' '}
           s
         </div>
+        {onLeave && (
+          <div style={{ marginTop: '1rem', textAlign: 'center' }}>
+            <button
+              type="button"
+              onClick={onLeave}
+              style={{
+                minHeight: '44px',
+                padding: '0.6rem 1.4rem',
+                borderRadius: '8px',
+                border: '1px solid rgba(255,255,255,0.35)',
+                background: 'transparent',
+                color: 'white',
+                fontSize: '0.95rem',
+                cursor: 'pointer',
+              }}
+            >
+              Leave match
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

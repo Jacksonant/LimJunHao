@@ -9,6 +9,17 @@ type Message = {
 
 type ChatMode = "basic" | "tools" | "rag";
 
+const INK = "#0f172a";
+const ACCENT = "#0369a1";
+
+// What each mode does on the backend (backend/main.py /chat).
+const MODE_HELP: Record<ChatMode, string> = {
+  basic: "Plain chat. It remembers this conversation until you press Clear.",
+  tools:
+    "Can call two tools: weather lookup and web search. Each message is answered on its own, without memory.",
+  rag: "Searches saved notes first and answers using them. Each message is answered on its own, without memory.",
+};
+
 export default function FloatingChatbot() {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -26,6 +37,13 @@ export default function FloatingChatbot() {
       block: "end",
     });
   }, [messages, loading]);
+
+  // Other parts of the page open the chat with: window.dispatchEvent(new Event("open-chatbot"))
+  useEffect(() => {
+    const open = () => setIsOpen(true);
+    window.addEventListener("open-chatbot", open);
+    return () => window.removeEventListener("open-chatbot", open);
+  }, []);
 
   // Focus input when chat opens
   useEffect(() => {
@@ -106,61 +124,60 @@ export default function FloatingChatbot() {
         {isOpen && (
           <div
             className="chatbot-window"
+            role="dialog"
+            aria-label="AI assistant chat"
             style={{
-              background: "rgba(255, 255, 255, 0.95)",
-              backdropFilter: "blur(20px)",
+              background: "#ffffff",
+              color: INK,
               fontFamily:
-                '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+                '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
               width: "380px",
               maxWidth: "90vw",
               height: "580px",
-              borderRadius: "20px",
-              boxShadow: "0 20px 60px rgba(0, 0, 0, 0.3)",
-              border: "1px solid rgba(255, 255, 255, 0.2)",
+              borderRadius: "12px",
+              boxShadow: "0 8px 30px rgba(15, 23, 42, 0.18)",
+              border: "1px solid rgba(15, 23, 42, 0.10)",
               display: "flex",
               flexDirection: "column",
               overflow: "hidden",
-              animation: "slideUp 0.3s ease-out",
+              animation: "slideUp 0.2s ease-out",
             }}
           >
             {/* Header */}
             <div
               style={{
-                background: "linear-gradient(135deg, #c40000 0%, #8b0000 100%)",
-                padding: "20px",
+                background: INK,
+                padding: "14px 16px 14px 20px",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                animation: "fadeIn 0.4s ease-out",
               }}
             >
               <h2
                 style={{
                   color: "#ffffff",
-                  fontSize: "18px",
+                  fontSize: "16px",
                   fontWeight: "600",
                   margin: 0,
-                  letterSpacing: "0.3px",
                 }}
               >
                 AI Assistant
               </h2>
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
+                aria-label="Close AI chat"
                 style={{
-                  background: "rgba(255, 255, 255, 0.2)",
-                  border: "none",
+                  background: "rgba(255, 255, 255, 0.12)",
+                  border: "1px solid rgba(255, 255, 255, 0.2)",
                   cursor: "pointer",
                   padding: "8px",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  borderRadius: "50%",
-                  width: "32px",
-                  height: "32px",
-                  transition: "all 0.3s ease",
+                  borderRadius: "999px",
                 }}
-                className="hover:opacity-80 hover:rotate-90 transition-all"
+                className="chatbot-close"
               >
                 <svg
                   width="20"
@@ -179,58 +196,67 @@ export default function FloatingChatbot() {
             {/* Mode Selector */}
             <div
               style={{
-                background: "rgba(248, 249, 250, 0.8)",
-                borderBottom: "1px solid rgba(0, 0, 0, 0.08)",
-                padding: "12px 16px",
-                display: "flex",
-                gap: "8px",
-                alignItems: "center",
+                background: "#ffffff",
+                borderBottom: "1px solid rgba(15, 23, 42, 0.10)",
+                padding: "12px 16px 10px",
               }}
             >
-              {(["basic", "tools", "rag"] as ChatMode[]).map((m) => (
+              <div
+                style={{ display: "flex", gap: "8px", alignItems: "center" }}
+              >
+                {(["basic", "tools", "rag"] as ChatMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMode(m)}
+                    aria-pressed={mode === m}
+                    className="chatbot-tab"
+                    style={{
+                      background: mode === m ? ACCENT : "#ffffff",
+                      color: mode === m ? "#ffffff" : INK,
+                      fontSize: "13px",
+                      fontWeight: "600",
+                      border:
+                        mode === m
+                          ? `1px solid ${ACCENT}`
+                          : "1px solid rgba(15, 23, 42, 0.18)",
+                      padding: "8px 14px",
+                      borderRadius: "999px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {m === "rag" ? "RAG" : m.charAt(0).toUpperCase() + m.slice(1)}
+                  </button>
+                ))}
                 <button
-                  key={m}
-                  onClick={() => setMode(m)}
+                  type="button"
+                  onClick={clearHistory}
+                  className="chatbot-tab"
                   style={{
-                    background:
-                      mode === m
-                        ? "linear-gradient(135deg, #c40000 0%, #8b0000 100%)"
-                        : "rgba(255, 255, 255, 0.9)",
-                    color: mode === m ? "#ffffff" : "#4a5568",
+                    background: "#ffffff",
+                    color: INK,
                     fontSize: "13px",
                     fontWeight: "600",
-                    border:
-                      mode === m ? "none" : "1px solid rgba(0, 0, 0, 0.1)",
+                    border: "1px solid rgba(15, 23, 42, 0.18)",
                     padding: "8px 14px",
-                    borderRadius: "20px",
+                    borderRadius: "999px",
+                    marginLeft: "auto",
                     cursor: "pointer",
-                    boxShadow:
-                      mode === m ? "0 2px 8px rgba(196, 0, 0, 0.3)" : "none",
-                    transition: "all 0.3s ease",
-                    transform: mode === m ? "scale(1.05)" : "scale(1)",
                   }}
-                  className="transition-all hover:scale-105"
                 >
-                  {m.charAt(0).toUpperCase() + m.slice(1)}
+                  Clear
                 </button>
-              ))}
-              <button
-                onClick={clearHistory}
+              </div>
+              <p
                 style={{
-                  background: "rgba(255, 255, 255, 0.9)",
-                  color: "#e53e3e",
+                  margin: "8px 0 0",
                   fontSize: "13px",
-                  fontWeight: "600",
-                  border: "1px solid rgba(229, 62, 62, 0.2)",
-                  padding: "8px 14px",
-                  borderRadius: "20px",
-                  marginLeft: "auto",
-                  cursor: "pointer",
+                  lineHeight: 1.4,
+                  color: "rgba(15, 23, 42, 0.72)",
                 }}
-                className="transition-all hover:opacity-80"
               >
-                Clear
-              </button>
+                {MODE_HELP[mode]}
+              </p>
             </div>
 
             {/* Messages Area */}
@@ -259,14 +285,12 @@ export default function FloatingChatbot() {
                     style={{
                       width: "80px",
                       height: "80px",
-                      background:
-                        "linear-gradient(135deg, rgba(196, 0, 0, 0.1) 0%, rgba(139, 0, 0, 0.1) 100%)",
+                      background: "rgba(3, 105, 161, 0.08)",
                       borderRadius: "50%",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
                       marginBottom: "16px",
-                      animation: "float 3s ease-in-out infinite",
                     }}
                   >
                     <svg
@@ -274,15 +298,16 @@ export default function FloatingChatbot() {
                       height="36"
                       viewBox="0 0 24 24"
                       fill="none"
-                      stroke="#c40000"
+                      stroke={ACCENT}
                       strokeWidth="2"
+                      aria-hidden="true"
                     >
                       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
                     </svg>
                   </div>
                   <p
                     style={{
-                      color: "#718096",
+                      color: "rgba(15, 23, 42, 0.62)",
                       fontSize: "15px",
                       textAlign: "center",
                       margin: 0,
@@ -301,32 +326,23 @@ export default function FloatingChatbot() {
                     display: "flex",
                     justifyContent:
                       msg.role === "user" ? "flex-end" : "flex-start",
-                    animation: "slideIn 0.3s ease-out",
                   }}
                 >
                   <div
                     style={{
-                      background:
-                        msg.role === "user"
-                          ? "linear-gradient(135deg, #c40000 0%, #8b0000 100%)"
-                          : "rgba(255, 255, 255, 0.9)",
-                      color: msg.role === "user" ? "#ffffff" : "#2d3748",
+                      background: msg.role === "user" ? INK : "#ffffff",
+                      color: msg.role === "user" ? "#ffffff" : INK,
                       fontSize: "14px",
                       fontWeight: "400",
                       lineHeight: "1.5",
-                      padding: "12px 16px",
-                      borderRadius: "18px",
-                      maxWidth: "75%",
+                      padding: "10px 14px",
+                      borderRadius: "12px",
+                      maxWidth: "80%",
                       wordWrap: "break-word",
-                      boxShadow:
-                        msg.role === "user"
-                          ? "0 4px 12px rgba(196, 0, 0, 0.3)"
-                          : "0 2px 8px rgba(0, 0, 0, 0.08)",
                       border:
                         msg.role === "assistant"
-                          ? "1px solid rgba(0, 0, 0, 0.06)"
+                          ? "1px solid rgba(15, 23, 42, 0.10)"
                           : "none",
-                      animation: "messageAppear 0.3s ease-out",
                     }}
                   >
                     {msg.content}
@@ -337,41 +353,42 @@ export default function FloatingChatbot() {
               {loading && (
                 <div style={{ display: "flex", justifyContent: "flex-start" }}>
                   <div
+                    role="status"
+                    aria-label="Assistant is typing"
                     style={{
-                      background: "rgba(255, 255, 255, 0.9)",
+                      background: "#ffffff",
                       padding: "12px 16px",
-                      borderRadius: "18px",
+                      borderRadius: "12px",
                       display: "flex",
                       gap: "4px",
-                      boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
-                      border: "1px solid rgba(0, 0, 0, 0.06)",
+                      border: "1px solid rgba(15, 23, 42, 0.10)",
                     }}
                   >
                     <span
                       style={{
                         width: "8px",
                         height: "8px",
-                        background: "#c40000",
+                        background: ACCENT,
                         borderRadius: "50%",
-                        animation: "bounce 1.4s infinite ease-in-out",
+                        animation: "chat-dot 1.4s infinite ease-in-out",
                       }}
                     />
                     <span
                       style={{
                         width: "8px",
                         height: "8px",
-                        background: "#c40000",
+                        background: ACCENT,
                         borderRadius: "50%",
-                        animation: "bounce 1.4s infinite ease-in-out 0.2s",
+                        animation: "chat-dot 1.4s infinite ease-in-out 0.2s",
                       }}
                     />
                     <span
                       style={{
                         width: "8px",
                         height: "8px",
-                        background: "#c40000",
+                        background: ACCENT,
                         borderRadius: "50%",
-                        animation: "bounce 1.4s infinite ease-in-out 0.4s",
+                        animation: "chat-dot 1.4s infinite ease-in-out 0.4s",
                       }}
                     />
                   </div>
@@ -384,9 +401,9 @@ export default function FloatingChatbot() {
             {/* Input Area */}
             <div
               style={{
-                background: "rgba(255, 255, 255, 0.9)",
-                borderTop: "1px solid rgba(0, 0, 0, 0.08)",
-                padding: "16px",
+                background: "#ffffff",
+                borderTop: "1px solid rgba(15, 23, 42, 0.10)",
+                padding: "12px 16px",
               }}
             >
               <form
@@ -406,15 +423,16 @@ export default function FloatingChatbot() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   placeholder="Type a message..."
+                  aria-label="Message to the AI assistant"
                   style={{
                     fontSize: "14px",
-                    background: "rgba(255, 255, 255, 0.9)",
-                    border: "1px solid rgba(0, 0, 0, 0.1)",
-                    color: "#2d3748",
-                    padding: "12px 18px",
-                    borderRadius: "24px",
+                    background: "#ffffff",
+                    border: "1px solid rgba(15, 23, 42, 0.25)",
+                    color: INK,
+                    padding: "12px 16px",
+                    borderRadius: "8px",
                     flex: 1,
-                    outline: "none",
+                    minWidth: 0,
                   }}
                   disabled={loading}
                 />
@@ -424,23 +442,21 @@ export default function FloatingChatbot() {
                   style={{
                     background:
                       loading || !input.trim()
-                        ? "rgba(0, 0, 0, 0.1)"
-                        : "linear-gradient(135deg, #c40000 0%, #8b0000 100%)",
-                    color: "#ffffff",
+                        ? "rgba(15, 23, 42, 0.12)"
+                        : ACCENT,
+                    color:
+                      loading || !input.trim()
+                        ? "rgba(15, 23, 42, 0.5)"
+                        : "#ffffff",
                     fontSize: "14px",
                     fontWeight: "600",
-                    padding: "12px 24px",
-                    borderRadius: "24px",
+                    padding: "12px 20px",
+                    borderRadius: "8px",
                     border: "none",
                     cursor:
                       loading || !input.trim() ? "not-allowed" : "pointer",
-                    boxShadow:
-                      loading || !input.trim()
-                        ? "none"
-                        : "0 4px 12px rgba(196, 0, 0, 0.3)",
-                    transition: "all 0.3s ease",
                   }}
-                  className="transition-all hover:opacity-90 hover:scale-105"
+                  className="chatbot-send"
                 >
                   Send
                 </button>
@@ -451,62 +467,44 @@ export default function FloatingChatbot() {
 
         {/* Floating Button */}
         <button
+          type="button"
           onClick={() => setIsOpen(!isOpen)}
-          className="chatbot-button hover:scale-110 transition-transform"
+          className="chatbot-button"
+          data-open={isOpen ? "true" : "false"}
           aria-label={isOpen ? "Close AI chat" : "Open AI chat"}
+          aria-expanded={isOpen}
           style={{
-            width: "78px",
-            height: "78px",
-            background: "linear-gradient(135deg, #c40000 0%, #8b0000 100%)",
-            borderRadius: "50%",
-            border: "none",
+            width: "64px",
+            height: "64px",
+            background: INK,
+            borderRadius: "999px",
+            border: "1px solid rgba(255, 255, 255, 0.2)",
             cursor: "pointer",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            gap: "6px",
+            gap: "4px",
             fontWeight: "600",
+            fontSize: "15px",
             color: "#ffffff",
-            boxShadow: "0 8px 24px rgba(196, 0, 0, 0.4)",
-            animation: "pulse 2s infinite",
+            boxShadow: "0 8px 30px rgba(15, 23, 42, 0.35)",
           }}
         >
           AI
           <svg
-            width="28"
-            height="28"
+            width="24"
+            height="24"
             viewBox="0 0 24 24"
             fill="none"
             stroke="#ffffff"
             strokeWidth="2.5"
-            style={{ animation: "wiggle 1s ease-in-out infinite" }}
+            aria-hidden="true"
           >
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
           </svg>
         </button>
       </div>
       <style jsx>{`
-        @keyframes pulse {
-          0%,
-          100% {
-            box-shadow: 0 8px 24px rgba(196, 0, 0, 0.4);
-          }
-          50% {
-            box-shadow: 0 8px 32px rgba(196, 0, 0, 0.6);
-          }
-        }
-        @keyframes wiggle {
-          0%,
-          100% {
-            transform: rotate(0deg);
-          }
-          25% {
-            transform: rotate(-10deg);
-          }
-          75% {
-            transform: rotate(10deg);
-          }
-        }
         @keyframes slideUp {
           from {
             transform: translateY(20px);
@@ -515,43 +513,6 @@ export default function FloatingChatbot() {
           to {
             transform: translateY(0);
             opacity: 1;
-          }
-        }
-        @keyframes fadeIn {
-          from {
-            opacity: 0;
-          }
-          to {
-            opacity: 1;
-          }
-        }
-        @keyframes slideIn {
-          from {
-            transform: translateX(-10px);
-            opacity: 0;
-          }
-          to {
-            transform: translateX(0);
-            opacity: 1;
-          }
-        }
-        @keyframes messageAppear {
-          from {
-            transform: scale(0.9);
-            opacity: 0;
-          }
-          to {
-            transform: scale(1);
-            opacity: 1;
-          }
-        }
-        @keyframes float {
-          0%,
-          100% {
-            transform: translateY(0px);
-          }
-          50% {
-            transform: translateY(-10px);
           }
         }
       `}</style>

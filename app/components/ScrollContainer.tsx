@@ -6,23 +6,46 @@ import { useScrollInteractions } from "../hooks/useScrollInteractions";
 import NorthKorea from "./NorthKorea";
 import SinSection from "./SinSection";
 import IntroTransition from "./IntroTransition";
+import SiteNav from "./SiteNav";
+import WorkSection from "./WorkSection";
 
 const MySection = dynamic(() => import('./MySection'), { ssr: false });
 const ScrollTankCanvas = dynamic(() => import('./ScrollTankCanvas'), { ssr: false });
 const LuxHUD = dynamic(() => import('./LuxHUD'), { ssr: false });
 
 const ScrollContainer: React.FC = () => {
-  const { registerSection, scrollProgress } = useScrollInteractions();
-  const heroRef = useRef<HTMLDivElement>(null);
-  const sinRef = useRef<HTMLDivElement>(null);
-  const myRef = useRef<HTMLDivElement>(null);
+  const { scrollProgress } = useScrollInteractions();
   const luxStageRef = useRef<HTMLDivElement>(null);
 
+  // A direct link to a section (limjunhao.com/#work) is resolved by the
+  // browser before the client-only 3D sections above it have mounted, so
+  // the page would land short of the section. Re-align while the layout
+  // settles, and stop as soon as the visitor scrolls on their own.
   useEffect(() => {
-    if (heroRef.current) registerSection("hero", heroRef.current);
-    if (sinRef.current) registerSection("sin", sinRef.current);
-    if (myRef.current) registerSection("my", myRef.current);
-  }, [registerSection]);
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (!id) return;
+    let active = true;
+    const align = () => {
+      if (!active) return;
+      document.getElementById(id)?.scrollIntoView({ behavior: "instant", block: "start" });
+    };
+    const observer = new ResizeObserver(align);
+    const stop = () => {
+      active = false;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", stop);
+    };
+    const timer = window.setTimeout(stop, 5000);
+    window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("touchstart", stop, { passive: true });
+    window.addEventListener("keydown", stop);
+    observer.observe(document.body);
+    align();
+    return stop;
+  }, []);
 
   return (
     <div className="scroll-container">
@@ -40,67 +63,10 @@ const ScrollContainer: React.FC = () => {
         }}
       />
 
-      {/* Section Navigation (hidden on phones; it would sit over the content) */}
-      <nav
-        className="section-nav"
-        style={{
-          position: "fixed",
-          right: "2rem",
-          top: "50%",
-          transform: "translateY(-50%)",
-          zIndex: 100,
-          display: "flex",
-          flexDirection: "column",
-          gap: "1rem",
-        }}
-      >
-        {["Tank", "Analysis", "About"].map((name, index) => {
-          const refs = [heroRef, sinRef, myRef];
-          const active = scrollProgress > index * 0.5;
-          return (
-            <div
-              key={name}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "0.5rem",
-                cursor: "pointer",
-              }}
-              onClick={() => {
-                refs[index].current?.scrollIntoView({ behavior: "smooth" });
-              }}
-            >
-              <div
-                style={{
-                  width: active ? "40px" : "20px",
-                  height: "2px",
-                  background: active ? "#0369a1" : "rgba(15, 23, 42, 0.35)",
-                  borderRadius: "2px",
-                  transition: "all 0.3s ease",
-                  boxShadow: active ? "0 0 12px rgba(3, 105, 161, 0.45)" : "none",
-                }}
-              />
-              <span
-                style={{
-                  color: active ? "#0369a1" : "rgba(15, 23, 42, 0.65)",
-                  fontSize: "0.7rem",
-                  fontWeight: "500",
-                  letterSpacing: "0.2em",
-                  textTransform: "uppercase",
-                  opacity: active ? 1 : 0,
-                  transition: "all 0.3s ease",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {name}
-              </span>
-            </div>
-          );
-        })}
-      </nav>
+      <SiteNav />
 
       {/* Hero Section — preserved, not themed */}
-      <div ref={heroRef} id="hero-section">
+      <div id="hero-section">
         <NorthKorea />
       </div>
 
@@ -111,6 +77,7 @@ const ScrollContainer: React.FC = () => {
       {/* Lux stage — pinned 3D tank + glass sections overlaid on top */}
       <div
         ref={luxStageRef}
+        id="showcase"
         className="lux-stage-bg"
         style={{ position: 'relative', zIndex: 0 }}
       >
@@ -124,14 +91,17 @@ const ScrollContainer: React.FC = () => {
             pointerEvents: 'none',
           }}
         >
-          <div ref={sinRef} id="sin-section" style={{ pointerEvents: 'none' }}>
+          <div id="sin-section" style={{ pointerEvents: 'none' }}>
             <SinSection />
           </div>
-          <div ref={myRef} id="my-section" style={{ pointerEvents: 'none' }}>
+          <div id="my-section" style={{ pointerEvents: 'none' }}>
             <MySection />
           </div>
         </div>
       </div>
+
+      {/* Closing section: projects, contact, footer (normal flow, solid background) */}
+      <WorkSection />
 
       {/* Cinema HUD — phase indicator, per-view spec cards w/ parallax,
           clickable phase segments, corner framing. Position: fixed with

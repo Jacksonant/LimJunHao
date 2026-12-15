@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import SiteNav from '../components/SiteNav';
+import { ContactButtons, ProjectCard } from '../components/WorkSection';
 import { FAQ, PERSON, PROJECTS, SITE_URL, TECH } from '../lib/site';
 
 export const metadata: Metadata = {
@@ -56,86 +58,63 @@ const jsonLd = {
   ],
 };
 
-const card: React.CSSProperties = {
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 12,
-  padding: '16px 18px',
-  background: 'rgba(255,255,255,0.03)',
-};
+const h2: React.CSSProperties = { fontSize: 24, lineHeight: 1.25, margin: '0 0 14px' };
 
 export default function AboutPage() {
   return (
     <main
       style={{
         minHeight: '100vh',
-        background: '#0b0b10',
-        color: 'rgba(255,255,255,0.86)',
+        background: 'var(--lux-bg-0, #f2f4f8)',
+        color: 'var(--lux-ink-primary, #0f172a)',
         fontFamily:
-          'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+          '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+        fontSize: 16,
         lineHeight: 1.65,
-        padding: 'clamp(40px, 8vw, 96px) 16px',
+        padding: '96px 16px 120px',
         // The site hides the native cursor (home draws a custom one);
         // this page has no custom cursor, so bring the normal one back.
         cursor: 'auto',
       }}
     >
+      <SiteNav />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <article style={{ maxWidth: 760, margin: '0 auto' }}>
-        <p style={{ margin: '0 0 8px' }}>
-          <Link href="/" style={{ color: '#9ecbff' }}>
-            ← limjunhao.com
-          </Link>
-        </p>
-        <h1 style={{ fontSize: 'clamp(2rem, 5vw, 2.8rem)', margin: '0 0 4px', color: '#fff' }}>
+        <h1 style={{ fontSize: 'clamp(2rem, 5vw, 2.8rem)', lineHeight: 1.15, margin: '0 0 4px' }}>
           {PERSON.name}
         </h1>
-        <p style={{ margin: '0 0 28px', color: 'rgba(255,255,255,0.6)' }}>{PERSON.tagline}</p>
-        <p style={{ fontSize: '1.08rem', margin: '0 0 40px' }}>{PERSON.summary}</p>
+        <p style={{ margin: '0 0 28px', color: 'var(--lux-ink-muted)' }}>{PERSON.tagline}</p>
+        <p style={{ fontSize: 17, margin: '0 0 40px' }}>{PERSON.summary}</p>
 
-        <h2 style={{ fontSize: '1.3rem', color: '#fff', margin: '0 0 14px' }}>Projects</h2>
-        <div style={{ display: 'grid', gap: 12, margin: '0 0 40px' }}>
+        <h2 style={h2}>Projects</h2>
+        <div className="work-grid" style={{ gridTemplateColumns: '1fr' }}>
           {PROJECTS.map((p) => (
-            <section key={p.name} style={card}>
-              <h3 style={{ margin: '0 0 6px', fontSize: '1.05rem', color: '#fff' }}>{p.name}</h3>
-              <p style={{ margin: '0 0 8px' }}>{p.description}</p>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: 'rgba(255,255,255,0.55)' }}>
-                {p.tech.join(' · ')}
-              </p>
-            </section>
+            <ProjectCard key={p.name} p={p} />
           ))}
         </div>
 
-        <h2 style={{ fontSize: '1.3rem', color: '#fff', margin: '0 0 14px' }}>Tech</h2>
+        <h2 style={h2}>Tech</h2>
         <p style={{ margin: '0 0 40px' }}>{TECH.join(' · ')}</p>
 
-        <h2 style={{ fontSize: '1.3rem', color: '#fff', margin: '0 0 14px' }}>Questions</h2>
+        <h2 style={h2}>Questions</h2>
         <dl style={{ margin: '0 0 40px' }}>
           {FAQ.map((f) => (
             <div key={f.q} style={{ marginBottom: 18 }}>
-              <dt style={{ fontWeight: 600, color: '#fff' }}>{f.q}</dt>
+              <dt style={{ fontWeight: 600 }}>{f.q}</dt>
               <dd style={{ margin: '4px 0 0' }}>{f.a}</dd>
             </div>
           ))}
         </dl>
 
-        <h2 style={{ fontSize: '1.3rem', color: '#fff', margin: '0 0 14px' }}>Links</h2>
-        <ul style={{ paddingLeft: 18, margin: 0 }}>
-          <li>
-            <Link href="/" style={{ color: '#9ecbff' }}>
-              Play the tank battle and see the 3D showcase
-            </Link>
-          </li>
-          {PERSON.sameAs.map((url) => (
-            <li key={url}>
-              <a href={url} rel="me noopener" target="_blank" style={{ color: '#9ecbff' }}>
-                GitHub — {url.replace('https://', '')}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <h2 style={h2}>Links</h2>
+        <div className="shell-actions">
+          <Link className="shell-btn" href="/">Play the tank battle and see the 3D showcase</Link>
+        </div>
+        <div style={{ height: 12 }} />
+        <ContactButtons />
       </article>
     </main>
   );

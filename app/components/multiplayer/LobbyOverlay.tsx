@@ -112,6 +112,8 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
         position: 'absolute',
         inset: 0,
         zIndex: 40,
+        boxSizing: 'border-box',
+        padding: '12px 0',
         background: 'rgba(0,0,0,0.82)',
         display: 'flex',
         alignItems: 'center',
@@ -120,14 +122,15 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
       }}
     >
       <div
+        className="lobby-card"
         style={{
           width: 'min(520px, 92vw)',
           maxHeight: '100%',
           overflowY: 'auto',
           padding: 'clamp(1rem, 4vw, 2rem)',
-          borderRadius: '12px',
-          background: 'rgba(20,20,20,0.92)',
-          border: '1px solid rgba(255,255,255,0.12)',
+          borderRadius: '14px',
+          background: 'rgba(15,15,15,0.95)',
+          border: '1px solid rgba(255,255,255,0.18)',
           color: 'white',
           boxShadow: '0 24px 72px rgba(0,0,0,0.6)',
         }}
@@ -156,11 +159,14 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
 
         {/* Name */}
         <label
-          style={{ display: 'block', fontSize: '0.8rem', marginBottom: '0.3rem', opacity: 0.75 }}
+          htmlFor="lobby-callsign"
+          style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.3rem', opacity: 0.85 }}
         >
           Callsign
         </label>
         <input
+          id="lobby-callsign"
+          className="lobby-input"
           type="text"
           value={name}
           maxLength={20}
@@ -174,7 +180,6 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
             border: '1px solid rgba(255,255,255,0.18)',
             color: 'white',
             fontSize: '1rem',
-            outline: 'none',
           }}
         />
 
@@ -198,7 +203,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                 style={optionStyle(m.id === mode, { flex: 1, padding: '0.7rem', textAlign: 'left' })}
               >
                 <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{m.label}</div>
-                <div style={{ fontSize: '0.72rem', opacity: 0.7, marginTop: '0.2rem' }}>{m.desc}</div>
+                <div style={{ fontSize: '0.75rem', opacity: 0.7, marginTop: '0.2rem' }}>{m.desc}</div>
               </button>
             ))}
           </div>
@@ -241,7 +246,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                   ))}
                 </div>
               </div>
-              <div style={{ fontSize: '0.72rem', opacity: 0.6, lineHeight: 1.5 }}>
+              <div style={{ fontSize: '0.75rem', opacity: 0.6, lineHeight: 1.5 }}>
                 {openMatches.length === 0
                   ? 'No deathmatch running right now. You\'ll start one; players who pick the same settings join you.'
                   : 'Playing now (tap to use the same settings):'}
@@ -289,6 +294,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                 <button
                   key={t.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setTankId(t.id)}
                   style={{
                     display: 'flex',
@@ -305,7 +311,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                       ? 'rgba(255,255,255,0.12)'
                       : 'rgba(255,255,255,0.04)',
                     color: 'white',
-                    fontSize: '0.7rem',
+                    fontSize: '0.75rem',
                     lineHeight: 1.15,
                     transition: 'all 0.15s',
                   }}
@@ -316,7 +322,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
               );
             })}
           </div>
-          <div style={{ marginTop: '0.4rem', fontSize: '0.72rem', opacity: 0.55 }}>
+          <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', opacity: 0.55 }}>
             {tankId === 'dprk'
               ? 'Original North Korea tank (default).'
               : 'CC0 model from Quaternius via Poly Pizza.'}
@@ -334,12 +340,12 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
               [
                 {
                   id: 'cs' as ControlScheme,
-                  label: 'CS-style',
-                  desc: 'WASD + mouse aim, click to fire',
+                  label: 'WASD + mouse',
+                  desc: 'WASD to move, mouse to aim, click to fire',
                 },
                 {
                   id: 'dota' as ControlScheme,
-                  label: 'DOTA-style',
+                  label: 'Click to move',
                   desc: 'Right-click to move, Q/W/E/R abilities',
                 },
               ]
@@ -349,24 +355,12 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                 <button
                   key={scheme.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setControlScheme(scheme.id)}
-                  style={{
-                    flex: 1,
-                    padding: '0.7rem',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    border: active
-                      ? '2px solid #5ab0ff'
-                      : '1px solid rgba(255,255,255,0.18)',
-                    background: active
-                      ? 'rgba(90,176,255,0.15)'
-                      : 'rgba(255,255,255,0.04)',
-                    color: 'white',
-                    textAlign: 'left',
-                  }}
+                  style={optionStyle(active, { flex: 1, padding: '0.7rem', textAlign: 'left' })}
                 >
                   <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{scheme.label}</div>
-                  <div style={{ fontSize: '0.72rem', opacity: 0.7, marginTop: '0.2rem' }}>
+                  <div style={{ fontSize: '0.75rem', opacity: 0.7, marginTop: '0.2rem' }}>
                     {scheme.desc}
                   </div>
                 </button>
@@ -376,47 +370,75 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
         </div>
 
         {/* Actions */}
-        <div style={{ marginTop: '1.4rem', display: 'flex', gap: '0.6rem' }}>
-          <button
-            type="button"
-            onClick={handleJoin}
-            disabled={!canSubmit}
-            style={{
-              flex: 1,
-              padding: '0.9rem',
-              borderRadius: '8px',
-              border: 'none',
-              background:
-                canSubmit
-                  ? 'linear-gradient(135deg, #e60012 0%, #8a000a 100%)'
-                  : 'rgba(255,255,255,0.08)',
-              color: 'white',
-              fontWeight: 800,
-              fontSize: '1rem',
-              cursor: canSubmit ? 'pointer' : 'not-allowed',
-              letterSpacing: '0.04em',
-            }}
-          >
-            DEPLOY
-          </button>
-          {onCancel && (
+        <div
+          style={{
+            marginTop: '0.6rem',
+            position: 'sticky',
+            bottom: 0,
+            background: 'rgb(15,15,15)',
+            paddingTop: '1rem',
+          }}
+        >
+          <div style={{ display: 'flex', gap: '0.6rem' }}>
             <button
               type="button"
-              onClick={onCancel}
+              onClick={handleJoin}
+              disabled={!canSubmit}
               style={{
-                padding: '0.9rem 1.2rem',
+                flex: 1,
+                minHeight: '48px',
+                padding: '0.9rem',
                 borderRadius: '8px',
-                border: '1px solid rgba(255,255,255,0.2)',
-                background: 'transparent',
-                color: 'white',
-                cursor: 'pointer',
+                border: 'none',
+                background:
+                  canSubmit
+                    ? 'linear-gradient(135deg, #e60012 0%, #8a000a 100%)'
+                    : 'rgba(255,255,255,0.08)',
+                color: canSubmit ? 'white' : 'rgba(255,255,255,0.5)',
+                fontWeight: 800,
+                fontSize: '1rem',
+                cursor: canSubmit ? 'pointer' : 'not-allowed',
+                letterSpacing: '0.04em',
               }}
             >
-              Cancel
+              DEPLOY
             </button>
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                style={{
+                  minHeight: '48px',
+                  padding: '0.9rem 1.4rem',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(255,255,255,0.35)',
+                  background: 'transparent',
+                  color: 'white',
+                  fontSize: '1rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Back
+              </button>
+            )}
+          </div>
+          {!canSubmit && (
+            <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', opacity: 0.8 }}>
+              Enter a callsign to deploy
+            </div>
           )}
         </div>
 
+        <style>{`
+          .lobby-input:focus-visible {
+            outline: 2px solid #5ab0ff;
+            outline-offset: 2px;
+          }
+          .lobby-card button:focus-visible {
+            outline: 2px solid #5ab0ff;
+            outline-offset: 2px;
+          }
+        `}</style>
       </div>
     </div>
   );

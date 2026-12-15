@@ -13,7 +13,7 @@ const MySection: React.FC = () => {
     <section
       aria-hidden
       style={{
-        height: '250vh',
+        height: '200vh',
         background: 'transparent',
         position: 'relative',
         pointerEvents: 'none',

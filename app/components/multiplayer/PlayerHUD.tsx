@@ -27,11 +27,10 @@ interface PlayerHUDProps {
 const PLAYER_MAX_HP = 100;
 
 function hpColor(pct: number): string {
-  if (pct > 75) return '#5fff5f';
-  if (pct > 50) return '#ffe24a';
-  if (pct > 25) return '#ff9a3c';
-  if (pct > 10) return '#ff4a4a';
-  return '#8a0000';
+  if (pct > 50) return '#34c759';
+  if (pct > 25) return '#ffcc00';
+  if (pct > 10) return '#ff9500';
+  return '#ff3b30';
 }
 
 const PlayerHUD: React.FC<PlayerHUDProps> = ({
@@ -66,7 +65,7 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
     >
       <div
         style={{
-          fontSize: '0.68rem',
+          fontSize: '0.75rem',
           fontWeight: 700,
           letterSpacing: '0.08em',
           opacity: 0.65,
@@ -131,14 +130,14 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
               {!isSelf && (
                 <span
                   style={{
-                    fontSize: '0.62rem',
+                    fontSize: '0.75rem',
                     fontVariantNumeric: 'tabular-nums',
                     color:
                       peerRtt[p.anonId] === undefined
-                        ? 'rgba(255,255,255,0.45)'
+                        ? 'rgba(255,255,255,0.6)'
                         : peerRtt[p.anonId] < 50
-                          ? '#5fff5f'
-                          : '#ffe24a',
+                          ? '#34c759'
+                          : '#ffcc00',
                   }}
                   title={
                     peerRtt[p.anonId] === undefined
@@ -153,7 +152,7 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
               )}
               <span
                 style={{
-                  fontSize: '0.66rem',
+                  fontSize: '0.75rem',
                   fontVariantNumeric: 'tabular-nums',
                   color: '#ffcc66',
                   opacity: 0.85,
@@ -164,7 +163,7 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
               </span>
               <span
                 style={{
-                  fontSize: '0.68rem',
+                  fontSize: '0.75rem',
                   fontVariantNumeric: 'tabular-nums',
                   color: barColor,
                   fontWeight: 700,
@@ -172,7 +171,7 @@ const PlayerHUD: React.FC<PlayerHUDProps> = ({
                   textAlign: 'right',
                 }}
               >
-                {alive ? hp : '💀'}
+                {alive ? hp : 'Down'}
               </span>
             </div>
 

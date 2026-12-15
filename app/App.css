@@ -1,19 +1,15 @@
 @import "tailwindcss";
 
-/* :root {
-  --color-primary: #ff0000;
-  --color-primary-dark: #8b0000;
-  --color-secondary: #1a1a1a;
-  --color-accent: #ffc107;
-  --color-background: #000000;
-  --color-text: #ffffff;
-} */
-
 * {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
-  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 /* Define your custom properties (colors, etc.) */
@@ -160,6 +156,11 @@ body {
   background-color: var(--color-background);
   color: var(--color-text);
   overflow-x: hidden;
+}
+
+/* The native cursor is hidden only while the custom <Cursor /> is mounted
+   (pages that render it, fine pointers only). */
+body.has-custom-cursor {
   cursor: none;
 }
 
@@ -168,15 +169,24 @@ body.show-native-cursor,
 body.show-native-cursor * {
   cursor: auto !important;
 }
+body.show-native-cursor .cursor,
+body.show-native-cursor .cursor-follower {
+  display: none;
+}
 
+/* Custom cursor: white on any background via difference blending.
+   Invisible until the first real mouse move (Cursor.tsx sets opacity). */
 .cursor {
   position: fixed;
-  width: 12px;
-  height: 12px;
-  margin: -6px 0 0 -6px;
+  top: 0;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
   border-radius: 50%;
-  background-color: #ff0000;
-  box-shadow: 0 0 10px rgba(255, 0, 0, 0.8);
+  background-color: #fff;
+  mix-blend-mode: difference;
+  opacity: 0;
   pointer-events: none;
   z-index: 999999;
   will-change: transform;
@@ -184,15 +194,49 @@ body.show-native-cursor * {
 
 .cursor-follower {
   position: fixed;
+  top: 0;
+  left: 0;
   width: 32px;
   height: 32px;
   margin: -16px 0 0 -16px;
-  border: 2px solid #ff0000;
+  border: 1px solid #fff;
   border-radius: 50%;
+  mix-blend-mode: difference;
+  opacity: 0;
   pointer-events: none;
   z-index: 999998;
   will-change: transform;
-  opacity: 0.7;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .cursor,
+  .cursor-follower {
+    display: none;
+  }
+}
+
+/* AI chat controls (FloatingChatbot.tsx) */
+.chatbot-close {
+  width: 36px;
+  height: 36px;
+  flex: none;
+}
+.chatbot-close:hover,
+.chatbot-send:not(:disabled):hover {
+  opacity: 0.85;
+}
+.chatbot-tab:hover {
+  border-color: #0369a1 !important;
+}
+@media (hover: none) and (pointer: coarse) {
+  .chatbot-close {
+    width: 44px;
+    height: 44px;
+  }
+  .chatbot-tab,
+  .chatbot-send {
+    min-height: 44px;
+  }
 }
 
 .hover-link:hover {
@@ -289,11 +333,6 @@ body.show-native-cursor * {
   .section-heading {
     font-size: 2rem;
   }
-
-  .cursor,
-  .cursor-follower {
-    display: none;
-  }
 }
 
 /* ── Phones ─────────────────────────────────────────────────────────── */
@@ -324,14 +363,22 @@ body.show-native-cursor * {
     width: 20px;
     height: 20px;
   }
+  /* Open chat: a bottom sheet that leaves the top 15% of the screen visible.
+     The header's close button replaces the bubble while it is open. */
   .chatbot-window {
     position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: 84px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: 15dvh;
     width: auto !important;
     max-width: none !important;
-    height: min(580px, calc(100dvh - 108px)) !important;
+    height: auto !important;
+    max-height: none !important;
+    border-radius: 12px 12px 0 0 !important;
+  }
+  .chatbot-button[data-open="true"] {
+    display: none !important;
   }
 
   /* iOS zooms the page when a focused field is under 16px. */
@@ -584,11 +631,16 @@ body.show-native-cursor * {
   .tank-waking {
     top: 84px !important;
     left: 152px !important;
-    right: 16px;
+    right: 68px;
     transform: none !important;
     white-space: normal !important;
     text-align: center;
-    font-size: 11px !important;
+    font-size: 12px !important;
+  }
+  /* 44px tap targets for the help card's close button. */
+  .tank-help-close {
+    width: 44px !important;
+    height: 44px !important;
   }
   /* Lobby: no keyboard/mouse scheme to pick on a phone, and keep the AI
      chat bubble off the lobby card. */

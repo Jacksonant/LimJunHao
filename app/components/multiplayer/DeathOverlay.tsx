@@ -88,7 +88,7 @@ const DeathOverlay: React.FC<DeathOverlayProps> = ({ lastKill, players, names = 
             textShadow: '0 0 20px rgba(255,60,60,0.6)',
           }}
         >
-          💀 KIA
+          KIA
         </div>
         <div
           style={{

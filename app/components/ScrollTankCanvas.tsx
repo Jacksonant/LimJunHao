@@ -179,6 +179,10 @@ interface ScrollTankCanvasProps {
 // transition, so it's still ready before anyone reaches it.
 const SHOWCASE_LOAD_DELAY_MS = 3000;
 
+// Fraction of the showcase scroll range used by the camera path; the
+// last part is a hold on the finale. Keep in sync with LuxHUD.tsx.
+const SHOWCASE_END = 0.86;
+
 const ScrollTankCanvas: React.FC<ScrollTankCanvasProps> = ({ stageRef }) => {
   const progressRef = useRef<number>(0);
 
@@ -217,7 +221,11 @@ const ScrollTankCanvas: React.FC<ScrollTankCanvasProps> = ({ stageRef }) => {
         const rect = node.getBoundingClientRect();
         const travel = rect.height - window.innerHeight;
         if (travel > 0) {
-          const raw = -rect.top / travel;
+          // The camera path finishes at SHOWCASE_END of the scroll range
+          // and then holds the finale for the rest, so the closing title
+          // stays on screen for a while (the drive phase alone is only
+          // 5 % of the path). LuxHUD uses the same constant.
+          const raw = -rect.top / travel / SHOWCASE_END;
           progressRef.current = Math.max(0, Math.min(1, raw));
         } else {
           progressRef.current = 0;

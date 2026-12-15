@@ -19,8 +19,14 @@
  *   • Radial-mask dissolve preserved — grows from centre so the
  *     handoff to the lux-stage feels like a lens iris opening.
  *
- * Scroll progress p ∈ [0, 1] drives every element. Height 300 vh —
- * the 200 vh after the initial fold is the scroll range for p.
+ * Scroll progress p ∈ [0, 1] drives every element. Height 230 vh: p
+ * starts when the stage's top is half a viewport from the top of the
+ * screen (so the greeting starts while the dark panel slides in) and
+ * ends when the stage unpins.
+ *
+ * The text layer uses mix-blend-mode: difference over the iris, so the
+ * name is white on the dark scene and near-black on the pale iris, and
+ * stays readable at every scroll position while the iris grows.
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
@@ -40,10 +46,14 @@ const easeInOutCubic = (t: number) =>
 
 const CHAPTERS = [
   { threshold: 0.00, label: '00 · INTRO'    },
-  { threshold: 0.22, label: '01 · IDENTITY' },
-  { threshold: 0.48, label: '02 · CONTEXT'  },
-  { threshold: 0.66, label: '03 · CONTINUE' },
+  { threshold: 0.10, label: '01 · IDENTITY' },
+  { threshold: 0.26, label: '02 · CONTEXT'  },
+  { threshold: 0.50, label: '03 · CONTINUE' },
 ];
+
+// The stage is 230vh tall. p starts ENTER_VH of a viewport before the
+// stage pins, so the first words appear while the dark panel slides in.
+const ENTER_VH = 0.5;
 
 // White reveal timing. Smaller START means the white background appears
 // sooner; smaller END means it reaches full white sooner and holds longer.
@@ -54,8 +64,8 @@ const CHAPTERS = [
 // White hold target: 60% of the scroll. With END = 0.40, the white
 // phase spans p ∈ [0.40, 1.00] = 60% of the stage. START sets how long
 // the black holds before the iris begins opening.
-const WHITE_REVEAL_START = 0.10;
-const WHITE_REVEAL_END   = 0.60;
+const WHITE_REVEAL_START = 0.42;
+const WHITE_REVEAL_END   = 0.80;
 
 const IntroTransition: React.FC = () => {
   const stageRef       = useRef<HTMLDivElement>(null);
@@ -95,8 +105,9 @@ const IntroTransition: React.FC = () => {
       const node = stageRef.current;
       if (node) {
         const rect = node.getBoundingClientRect();
-        const travel = rect.height - window.innerHeight;
-        const raw = travel > 0 ? -rect.top / travel : 0;
+        const enter = window.innerHeight * ENTER_VH;
+        const travel = rect.height - window.innerHeight + enter;
+        const raw = travel > 0 ? (-rect.top + enter) / travel : 0;
         const p = clamp(raw, 0, 1);
 
         // Update threshold 0.0008 → 0.00005. At 1200vh travel (~10.8 k
@@ -133,8 +144,8 @@ const IntroTransition: React.FC = () => {
 
           // Breathing glow behind the name.
           if (glowRef.current) {
-            const peak = smoothstep(0.18, 0.45, p)
-                       * (1 - smoothstep(0.62, 0.96, p));
+            const peak = smoothstep(0.10, 0.30, p)
+                       * (1 - smoothstep(0.50, 0.80, p));
             glowRef.current.style.opacity = String(peak * 0.55);
             glowRef.current.style.transform =
               `translate(-50%, -50%) scale(${lerp(0.85, 1.08, peak)})`;
@@ -145,25 +156,18 @@ const IntroTransition: React.FC = () => {
           // ends at the iris completion so the grid doesn't ghost
           // into the white hold.
           if (gridRef.current) {
-            const gIn  = easeOutCubic(smoothstep(0.00, 0.12, p));
-            const gOut = easeInOutCubic(smoothstep(0.22, 0.40, p));
+            const gIn  = easeOutCubic(smoothstep(0.00, 0.08, p));
+            const gOut = easeInOutCubic(smoothstep(0.40, 0.60, p));
             gridRef.current.style.opacity = String(gIn * (1 - gOut) * 0.14);
           }
 
-          // Text colour shift — cream → slate, timed with dissolve so
-          // the text is fully slate by the time the white hold begins.
-          if (textRef.current) {
-            const c = easeInOutCubic(smoothstep(0.28, 0.40, p));
-            const r = Math.round(lerp(248, 15,  c));
-            const g = Math.round(lerp(250, 23,  c));
-            const b = Math.round(lerp(252, 42,  c));
-            textRef.current.style.color = `rgb(${r}, ${g}, ${b})`;
-          }
+          // Text colour is handled by mix-blend-mode: difference on the
+          // text layer (white on dark, near-black on the pale iris).
 
           // "Hi," — blur-to-sharp + translate up. Finishes very early
           // so the text feels crisp rather than drawn-out.
           if (hiRef.current) {
-            const a = easeOutCubic(smoothstep(0.01, 0.08, p));
+            const a = easeOutCubic(smoothstep(0.00, 0.07, p));
             hiRef.current.style.opacity = String(a);
             hiRef.current.style.transform =
               `translateY(${(1 - a) * 34}px)`;
@@ -173,9 +177,9 @@ const IntroTransition: React.FC = () => {
           // Name letter-stagger — blur-to-sharp + tracking tighten.
           // Window compressed so the full name resolves by p ≈ 0.22
           // instead of p ≈ 0.45.
-          const STAGGER_START = 0.08;
-          const LETTER_STEP   = 0.008;
-          const LETTER_WIDTH  = 0.07;
+          const STAGGER_START = 0.05;
+          const LETTER_STEP   = 0.005;
+          const LETTER_WIDTH  = 0.05;
           for (let i = 0; i < letterRefs.current.length; i++) {
             const el = letterRefs.current[i];
             if (!el) continue;
@@ -188,7 +192,7 @@ const IntroTransition: React.FC = () => {
           }
 
           // Centre-outward accent rule — finishes around p ≈ 0.28.
-          const lineA = easeOutCubic(smoothstep(0.22, 0.30, p));
+          const lineA = easeOutCubic(smoothstep(0.15, 0.21, p));
           if (lineLeftRef.current) {
             lineLeftRef.current.style.transform = `scaleX(${lineA})`;
             lineLeftRef.current.style.opacity = String(lineA);
@@ -200,19 +204,20 @@ const IntroTransition: React.FC = () => {
 
           // Tagline — fade + letter-spacing tighten, done by p ≈ 0.34.
           if (taglineRef.current) {
-            const a = easeOutCubic(smoothstep(0.26, 0.34, p));
+            const a = easeOutCubic(smoothstep(0.18, 0.25, p));
             taglineRef.current.style.opacity = String(a);
             taglineRef.current.style.transform =
               `translateY(${(1 - a) * 18}px)`;
-            taglineRef.current.style.letterSpacing =
-              `${lerp(0.5, 0.3, a)}em`;
+            // Unitless; the .intro-tagline CSS turns it into em (and
+            // shrinks it on phones).
+            taglineRef.current.style.setProperty('--tag-ls', String(lerp(0.5, 0.3, a)));
           }
 
           // SVG chevron — stroke draws in + breathing pulse. Done by
           // p ≈ 0.40 so the composed block is fully locked well before
           // the white hold begins.
           if (chevronSvgRef.current && chevronBlockRef.current) {
-            const a = easeOutCubic(smoothstep(0.32, 0.40, p));
+            const a = easeOutCubic(smoothstep(0.23, 0.29, p));
             const len = 40; // path length
             chevronSvgRef.current.style.strokeDasharray = String(len);
             chevronSvgRef.current.style.strokeDashoffset =
@@ -226,18 +231,18 @@ const IntroTransition: React.FC = () => {
 
           // Index counter fades in early, dims during dissolve.
           if (indexNumRef.current && indexLabelRef.current) {
-            const a = easeOutCubic(smoothstep(0.00, 0.12, p))
-                    * (1 - easeInOutCubic(smoothstep(0.78, 0.98, p)));
+            const a = easeOutCubic(smoothstep(0.00, 0.08, p))
+                    * (1 - easeInOutCubic(smoothstep(0.88, 1.00, p)));
             indexNumRef.current.style.opacity = String(a);
             indexLabelRef.current.style.opacity = String(a * 0.8);
           }
 
           // Whole block handoff.
           if (blockRef.current) {
-            const out = easeInOutCubic(smoothstep(0.88, 1.00, p));
-            blockRef.current.style.opacity = String(1 - out);
-            blockRef.current.style.transform =
-              `translateY(${out * -40}px) scale(${lerp(1.0, 0.96, out)})`;
+            // No fade-out: after p = 1 the pinned panel just scrolls away
+            // with its text, so no screen is left empty before the tank.
+            blockRef.current.style.opacity = '1';
+            blockRef.current.style.transform = 'none';
           }
         }
       }
@@ -252,11 +257,9 @@ const IntroTransition: React.FC = () => {
       ref={stageRef}
       style={{
         position: 'relative',
-        // 1200vh outer → 1100vh effective scroll range. The longer
-        // stage gives every beat — "Hi," reveal, name stagger, accent
-        // line, tagline, dissolve — noticeably more frames at 60fps so
-        // the handoff reads as buttery rather than rushed.
-        height: '480vh',
+        // 230vh: 130vh pinned + the half viewport before pinning where
+        // the first words already show. See ENTER_VH.
+        height: '230vh',
         width: '100%',
         zIndex: 2,
       }}
@@ -338,12 +341,13 @@ const IntroTransition: React.FC = () => {
         <div
           style={{
             position: 'absolute',
-            top: '3.2vh',
+            top: '84px', // keep the top 68px free for the site menu
             left: '3vw',
             display: 'flex',
             alignItems: 'baseline',
             gap: '0.8rem',
             color: '#f8fafc',
+            mixBlendMode: 'difference',
             fontVariantNumeric: 'tabular-nums',
             pointerEvents: 'none',
           }}
@@ -373,7 +377,7 @@ const IntroTransition: React.FC = () => {
           <span
             ref={indexLabelRef}
             style={{
-              fontSize: '0.72rem',
+              fontSize: '0.75rem',
               fontWeight: 500,
               letterSpacing: '0.28em',
               textTransform: 'uppercase',
@@ -396,6 +400,10 @@ const IntroTransition: React.FC = () => {
             justifyContent: 'center',
             alignItems: 'center',
             padding: '0 2rem',
+            color: '#f8fafc',
+            // White over the dark scene, near-black over the pale iris:
+            // the name stays readable while the iris grows through it.
+            mixBlendMode: 'difference',
             willChange: 'transform, opacity',
           }}
         >
@@ -511,19 +519,29 @@ const IntroTransition: React.FC = () => {
               />
             </div>
 
+            <style>{`
+              .intro-tagline { letter-spacing: calc(var(--tag-ls, 0.5) * 1em); }
+              @media (max-width: 640px) {
+                .intro-tagline { font-size: 0.8rem !important; letter-spacing: calc(var(--tag-ls, 0.5) * 0.5em); }
+                .intro-tagline .intro-tag-part { display: block; }
+                .intro-tagline .intro-tag-dot { display: none; }
+              }
+            `}</style>
             <span
               ref={taglineRef}
+              className="intro-tagline"
               style={{
                 marginTop: '1.1rem',
                 fontSize: 'clamp(0.78rem, 1.1vw, 0.92rem)',
                 fontWeight: 500,
-                letterSpacing: '0.5em',
                 textTransform: 'uppercase',
                 opacity: 0,
                 willChange: 'transform, opacity, letter-spacing',
               }}
             >
-              Software Engineer · 3D Experiences
+              <span className="intro-tag-part">Software Engineer</span>
+              <span className="intro-tag-dot"> · </span>
+              <span className="intro-tag-part">3D Experiences</span>
             </span>
           </div>
 
@@ -546,7 +564,7 @@ const IntroTransition: React.FC = () => {
           >
             <span
               style={{
-                fontSize: '0.65rem',
+                fontSize: '0.75rem',
                 letterSpacing: '0.4em',
                 textTransform: 'uppercase',
                 fontWeight: 500,

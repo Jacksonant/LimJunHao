@@ -22,9 +22,10 @@ interface SquadListProps {
 const PLAYER_MAX_HP = 100;
 
 function hpColor(pct: number): string {
-  if (pct > 50) return '#7ee08a';
-  if (pct > 25) return '#f2c94c';
-  return '#ff6b6b';
+  if (pct > 50) return '#34c759';
+  if (pct > 25) return '#ffcc00';
+  if (pct > 10) return '#ff9500';
+  return '#ff3b30';
 }
 
 const SquadList: React.FC<SquadListProps> = ({
@@ -62,7 +63,7 @@ const SquadList: React.FC<SquadListProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 gap: '5px',
-                fontSize: '11px',
+                fontSize: '12px',
                 fontWeight: 600,
                 marginBottom: '3px',
               }}

@@ -24,6 +24,8 @@ interface ScoreBarProps {
   players: NetPlayer[];
   presence: PresenceTank[];
   selfAnonId: string;
+  /** Results card only: leave the match and go back to the menu. */
+  onLeave?: () => void;
 }
 
 /** Top-centre bar: round, target, your kills and the leader's. */
@@ -46,6 +48,9 @@ export const DeathmatchScoreBar: React.FC<ScoreBarProps> = ({ dm, players, prese
         pointerEvents: 'none',
         textShadow: '0 1px 2px rgba(0,0,0,0.8)',
         color: 'white',
+        background: 'rgba(0,0,0,0.45)',
+        padding: '6px 10px',
+        borderRadius: '8px',
       }}
     >
       <div
@@ -53,7 +58,7 @@ export const DeathmatchScoreBar: React.FC<ScoreBarProps> = ({ dm, players, prese
         style={{
           display: 'flex',
           justifyContent: 'space-between',
-          fontSize: '11px',
+          fontSize: '12px',
           fontWeight: 700,
           letterSpacing: '0.08em',
           marginBottom: '4px',
@@ -68,7 +73,7 @@ export const DeathmatchScoreBar: React.FC<ScoreBarProps> = ({ dm, players, prese
         style={{
           justifyContent: 'space-between',
           gap: '6px',
-          fontSize: '11px',
+          fontSize: '12px',
           fontWeight: 700,
           marginBottom: '4px',
           whiteSpace: 'nowrap',
@@ -91,7 +96,7 @@ export const DeathmatchScoreBar: React.FC<ScoreBarProps> = ({ dm, players, prese
         style={{
           display: 'flex',
           justifyContent: 'space-between',
-          fontSize: '11px',
+          fontSize: '12px',
           marginTop: '4px',
           fontVariantNumeric: 'tabular-nums',
           whiteSpace: 'nowrap',
@@ -116,7 +121,7 @@ export const DeathmatchScoreBar: React.FC<ScoreBarProps> = ({ dm, players, prese
 };
 
 /** Card shown between rounds (round_end) and after the match (match_end). */
-export const DeathmatchResults: React.FC<ScoreBarProps> = ({ dm, players, presence, selfAnonId }) => {
+export const DeathmatchResults: React.FC<ScoreBarProps> = ({ dm, players, presence, selfAnonId, onLeave }) => {
   const matchOver = dm.phase === 'match_end';
   const winnerId = matchOver ? dm.matchWinner : dm.roundWinner;
   const winnerName = nameOf(winnerId, presence, selfAnonId);
@@ -187,7 +192,7 @@ export const DeathmatchResults: React.FC<ScoreBarProps> = ({ dm, players, presen
             gridTemplateColumns: cols,
             gap: '0.5rem',
             padding: '0.4rem 0.7rem',
-            fontSize: '0.68rem',
+            fontSize: '0.75rem',
             letterSpacing: '0.1em',
             textTransform: 'uppercase',
             opacity: 0.55,
@@ -224,7 +229,7 @@ export const DeathmatchResults: React.FC<ScoreBarProps> = ({ dm, players, presen
               }}
             >
               <div style={{ display: 'flex', gap: '0.5rem', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                <span>{tank?.flag ?? '🏴'}</span>
+                {tank?.flag && <span>{tank.flag}</span>}
                 <span
                   style={{
                     overflow: 'hidden',
@@ -252,6 +257,26 @@ export const DeathmatchResults: React.FC<ScoreBarProps> = ({ dm, players, presen
           {matchOver ? 'New match' : `Round ${dm.round + 1}`} starts in{' '}
           <b style={{ color: '#ffcc66', fontVariantNumeric: 'tabular-nums' }}>{dm.left}</b> s
         </div>
+        {onLeave && (
+          <div style={{ marginTop: '1rem', textAlign: 'center' }}>
+            <button
+              type="button"
+              onClick={onLeave}
+              style={{
+                minHeight: '44px',
+                padding: '0.6rem 1.4rem',
+                borderRadius: '8px',
+                border: '1px solid rgba(255,255,255,0.35)',
+                background: 'transparent',
+                color: 'white',
+                fontSize: '0.95rem',
+                cursor: 'pointer',
+              }}
+            >
+              Leave match
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

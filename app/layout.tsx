@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './App.css';
+import './base.css';
 import FloatingChatbot from './components/ClientChatbot';
 import { SITE, SITE_URL, PERSON, siteJsonLd } from './lib/site';
 
@@ -58,7 +59,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" data-scroll-behavior="smooth">
       <body suppressHydrationWarning>
         <script
           type="application/ld+json"

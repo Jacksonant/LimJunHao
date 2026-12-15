@@ -35,6 +35,51 @@ interface WindowWithWebkitAudioContext extends Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
+/** Small dismissible help card (keyboard help on desktop, touch help on phones). */
+const HelpCard: React.FC<{
+  title: string;
+  rows: string[][];
+  onClose: () => void;
+  style: React.CSSProperties;
+}> = ({ title, rows, onClose, style }) => (
+  <div
+    role="dialog"
+    aria-label={title}
+    style={{
+      position: "absolute",
+      zIndex: 60,
+      background: "rgba(15,15,15,0.95)",
+      border: "1px solid rgba(255,255,255,0.18)",
+      color: "white",
+      padding: "12px 14px",
+      borderRadius: "14px",
+      fontSize: "13px",
+      lineHeight: 1.7,
+      ...style,
+    }}
+  >
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, marginBottom: 6 }}>
+      <strong style={{ fontSize: "14px" }}>{title}</strong>
+      <button
+        type="button"
+        className="tank-help-close"
+        onClick={onClose}
+        aria-label="Close help"
+      >
+        ×
+      </button>
+    </div>
+    <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: "14px" }}>
+      {rows.map(([k, v]) => (
+        <React.Fragment key={k}>
+          <span style={{ opacity: 0.7, textAlign: "right" }}>{k}</span>
+          <span>{v}</span>
+        </React.Fragment>
+      ))}
+    </div>
+  </div>
+);
+
 const NorthKorea: React.FC = () => {
   const { completeLoading } = useLoading();
   const [isPlaying, setIsPlaying] = useState(false);
@@ -57,6 +102,8 @@ const NorthKorea: React.FC = () => {
   // Full controls card, toggled with H (hidden by default: a permanent
   // controls panel just covers the battlefield).
   const [showControls, setShowControls] = useState(false);
+  // Touch help card, opened with the "?" button on touch screens.
+  const [showTouchHelp, setShowTouchHelp] = useState(false);
   // Squad scoreboard, shown while Tab is held.
   const [showSquadBoard, setShowSquadBoard] = useState(false);
 
@@ -535,11 +582,10 @@ const NorthKorea: React.FC = () => {
   };
 
   const getHealthColor = (healthPercent: number) => {
-    if (healthPercent > 75) return "#00ff00"; // Green
-    if (healthPercent > 50) return "#ffff00"; // Yellow
-    if (healthPercent > 25) return "#ff8800"; // Orange
-    if (healthPercent > 10) return "#ff0000"; // Red
-    return "#800000"; // Dark red
+    if (healthPercent > 50) return "#34c759";
+    if (healthPercent > 25) return "#ffcc00";
+    if (healthPercent > 10) return "#ff9500";
+    return "#ff3b30";
   };
 
   useEffect(() => {
@@ -651,117 +697,67 @@ const NorthKorea: React.FC = () => {
             position: "absolute",
             inset: 0,
             zIndex: 30,
-            background: "rgba(0,0,0,0.7)",
+            background: "rgba(0,0,0,0.35)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            backdropFilter: "blur(5px)",
+            backdropFilter: "blur(1px)",
           }}
         >
-          {/* PREVIEW: top-right menu */}
-          <nav
-            aria-label="Site"
+          <div
             style={{
-              position: "absolute",
-              top: 20,
-              right: 24,
-              display: "flex",
-              gap: 20,
-              fontSize: 14,
+              textAlign: "center",
+              color: "white",
+              maxWidth: 520,
+              padding: "2.5rem 2.5rem",
+              background:
+                "radial-gradient(ellipse at center, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 75%)",
+              textShadow: "0 1px 3px rgba(0,0,0,0.85), 0 0 14px rgba(0,0,0,0.6)",
             }}
           >
-            <a href="/about" style={{ color: "rgba(255,255,255,0.85)", textDecoration: "none" }}>
-              About
-            </a>
-            <a
-              href="https://github.com/Jacksonant"
-              target="_blank"
-              rel="me noopener"
-              style={{ color: "rgba(255,255,255,0.85)", textDecoration: "none" }}
-            >
-              GitHub
-            </a>
-          </nav>
-
-          <div style={{ textAlign: "center", color: "white", maxWidth: 420 }}>
-            {/* PREVIEW: who this site is about */}
             <div style={{ marginBottom: "2.25rem" }}>
               <div style={{ fontSize: "clamp(1.8rem, 3.4vw, 2.6rem)", fontWeight: 700, letterSpacing: "-0.01em" }}>
                 Lim Jun Hao
               </div>
-              <div style={{ fontSize: "1rem", opacity: 0.7, marginTop: 4 }}>
+              <div style={{ fontSize: "1rem", opacity: 0.9, marginTop: 4 }}>
                 Software Engineer · 3D Web Experiences
               </div>
             </div>
             <h2 style={{ fontSize: "1.15rem", fontWeight: 600, marginBottom: "0.35rem" }}>
               Tank Battle
             </h2>
-            <p style={{ fontSize: "0.95rem", opacity: 0.75, marginBottom: "1.5rem" }}>
+            <p style={{ fontSize: "0.95rem", opacity: 0.9, marginBottom: "1.5rem" }}>
               Play a round, or scroll to explore
             </p>
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", justifyContent: "center" }}>
               {/* Offline */}
               <button
+                className="tank-menu-btn"
                 onClick={() => {
                   if (gameOver) handleRestart();
                   setMultiplayerMode(false);
                   setIsPlaying(true);
                 }}
-                style={{
-                  padding: "1rem 2rem",
-                  fontSize: "1.1rem",
-                  fontWeight: 600,
-                  border: "2px solid rgba(255,255,255,0.5)",
-                  borderRadius: 12,
-                  background: "rgba(255,255,255,0.1)",
-                  color: "white",
-                  cursor: "pointer",
-                  transition: "all 0.2s ease",
-                  minWidth: 160,
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = "rgba(255,255,255,0.25)";
-                  e.currentTarget.style.transform = "scale(1.05)";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "rgba(255,255,255,0.1)";
-                  e.currentTarget.style.transform = "scale(1)";
-                }}
               >
                 Offline
-                <div style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: 4 }}>
+                <div style={{ fontSize: "0.8rem", opacity: 0.85, marginTop: 4 }}>
                   Single Player vs AI
                 </div>
               </button>
 
               {/* Online — gated behind NEXT_PUBLIC_ENABLE_ONLINE=1 */}
               <button
+                className="tank-menu-btn"
                 disabled={!ONLINE_ENABLED}
                 onPointerEnter={ONLINE_ENABLED ? prewakeServer : undefined}
                 onFocus={ONLINE_ENABLED ? prewakeServer : undefined}
                 onClick={() => {
                   if (ONLINE_ENABLED) setMultiplayerMode(true);
                 }}
-                style={{
-                  padding: "1rem 2rem",
-                  fontSize: "1.1rem",
-                  fontWeight: 600,
-                  border: ONLINE_ENABLED
-                    ? "2px solid rgba(255,255,255,0.5)"
-                    : "2px solid rgba(255,255,255,0.15)",
-                  borderRadius: 12,
-                  background: ONLINE_ENABLED
-                    ? "rgba(255,255,255,0.1)"
-                    : "rgba(255,255,255,0.03)",
-                  color: ONLINE_ENABLED ? "white" : "rgba(255,255,255,0.3)",
-                  cursor: ONLINE_ENABLED ? "pointer" : "not-allowed",
-                  minWidth: 160,
-                  position: "relative",
-                }}
               >
                 Online
-                <div style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: 4 }}>
+                <div style={{ fontSize: "0.8rem", opacity: 0.85, marginTop: 4 }}>
                   {ONLINE_ENABLED ? "Boss raid or deathmatch" : "Coming Soon"}
                 </div>
               </button>
@@ -773,6 +769,7 @@ const NorthKorea: React.FC = () => {
       {/* Multiplayer lobby (online mode only) */}
       {multiplayerMode === true && !lobbyComplete && (
         <LobbyOverlay
+          onCancel={() => setMultiplayerMode(null)}
           onReady={(opts) => {
             setSelfTankId(opts.tankId);
             setMatchSettings(opts.match);
@@ -999,7 +996,7 @@ const NorthKorea: React.FC = () => {
               <div
                 style={{
                   color: "rgba(255,255,255,0.75)",
-                  fontSize: "11px",
+                  fontSize: "12px",
                   textShadow: "0 1px 2px rgba(0,0,0,0.8)",
                 }}
               >
@@ -1021,8 +1018,8 @@ const NorthKorea: React.FC = () => {
               zIndex: 21,
               padding: "4px 12px",
               borderRadius: "999px",
-              background: "rgba(0,0,0,0.5)",
-              color: "rgba(255,255,255,0.85)",
+              background: "rgba(0,0,0,0.6)",
+              color: "#fff",
               fontSize: "12px",
               pointerEvents: wakeFailed ? "auto" : "none",
               whiteSpace: "nowrap",
@@ -1070,8 +1067,8 @@ const NorthKorea: React.FC = () => {
               zIndex: 21,
               padding: "4px 12px",
               borderRadius: "999px",
-              background: "rgba(0,0,0,0.5)",
-              color: "rgba(255,255,255,0.85)",
+              background: "rgba(0,0,0,0.6)",
+              color: "#fff",
               fontSize: "12px",
               pointerEvents: "none",
               whiteSpace: "nowrap",
@@ -1132,6 +1129,10 @@ const NorthKorea: React.FC = () => {
             players={stateChannel.players}
             presence={room.players}
             selfAnonId={anonId}
+            onLeave={() => {
+              leaveOnlineMatch();
+              setIsPlaying(false);
+            }}
           />
         )}
 
@@ -1142,6 +1143,10 @@ const NorthKorea: React.FC = () => {
             players={stateChannel.players}
             presence={room.players}
             selfAnonId={anonId}
+            onLeave={() => {
+              leaveOnlineMatch();
+              setIsPlaying(false);
+            }}
           />
         )}
 
@@ -1167,6 +1172,9 @@ const NorthKorea: React.FC = () => {
             gap: "8px",
             pointerEvents: "none",
             textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+            background: "rgba(0,0,0,0.45)",
+            padding: "6px 10px",
+            borderRadius: "8px",
           }}
         >
           <span
@@ -1236,6 +1244,9 @@ const NorthKorea: React.FC = () => {
               width: "min(360px, 50vw)",
               pointerEvents: "none",
               textShadow: "0 1px 2px rgba(0,0,0,0.8)",
+              background: "rgba(0,0,0,0.45)",
+              padding: "6px 10px",
+              borderRadius: "8px",
             }}
           >
             <div
@@ -1243,7 +1254,7 @@ const NorthKorea: React.FC = () => {
                 display: "flex",
                 justifyContent: "space-between",
                 color: "white",
-                fontSize: "11px",
+                fontSize: "12px",
                 fontWeight: 700,
                 letterSpacing: "0.08em",
                 marginBottom: "4px",
@@ -1293,76 +1304,43 @@ const NorthKorea: React.FC = () => {
             style={{
               textAlign: "center",
               color: "white",
+              width: "min(420px, 92vw)",
               padding: "clamp(1.25rem, 5vw, 2rem)",
-              margin: "0 16px",
-              backgroundColor: "rgba(0,0,0,0.7)",
-              borderRadius: "10px",
-              border: "2px solid rgba(255,255,255,0.3)",
+              background: "rgba(15,15,15,0.95)",
+              borderRadius: "14px",
+              border: "1px solid rgba(255,255,255,0.18)",
+              boxShadow: "0 30px 80px rgba(0,0,0,0.6)",
             }}
           >
             <h2
               style={{
-                fontSize: "clamp(2rem, 9vw, 3rem)",
-                marginBottom: "1rem",
-                color: gameOver === "player" ? "#00ff00" : "#ff0000",
+                margin: "0 0 0.5rem",
+                fontSize: "clamp(1.8rem, 8vw, 2.4rem)",
+                fontWeight: 800,
+                color: gameOver === "player" ? "#ffcc33" : "#ffffff",
               }}
             >
-              {gameOver === "player" ? "🎉 VICTORY!" : "💀 DEFEAT!"}
+              {gameOver === "player" ? "Victory" : "Defeated"}
             </h2>
-            <p
-              style={{ fontSize: "1.5rem", marginBottom: "2rem", opacity: 0.9 }}
-            >
+            <p style={{ fontSize: "1rem", margin: "0 0 1.5rem", opacity: 0.85 }}>
               {gameOver === "player"
-                ? "You destroyed the enemy tank!"
-                : "Your tank was destroyed!"}
+                ? "You destroyed the enemy tank."
+                : "Your tank was destroyed."}
             </p>
             <div
-              style={{ display: "flex", gap: "1rem", justifyContent: "center" }}
+              style={{ display: "flex", gap: "0.6rem", justifyContent: "center", flexWrap: "wrap" }}
             >
-              <button
-                onClick={handleRestart}
-                style={{
-                  padding: "1rem 2rem",
-                  fontSize: "1.2rem",
-                  backgroundColor: "#00aa00",
-                  color: "white",
-                  border: "none",
-                  borderRadius: "5px",
-                  cursor: "pointer",
-                  fontWeight: "bold",
-                }}
-                onMouseEnter={(e) =>
-                  (e.currentTarget.style.backgroundColor = "#00cc00")
-                }
-                onMouseLeave={(e) =>
-                  (e.currentTarget.style.backgroundColor = "#00aa00")
-                }
-              >
-                🔄 Play Again
+              <button className="tank-btn tank-btn-primary" onClick={handleRestart}>
+                Play again
               </button>
               <button
+                className="tank-btn tank-btn-secondary"
                 onClick={() => {
                   setIsPlaying(false);
                   setGameKey((prev) => prev + 1); // Force remount to stop sounds
                 }}
-                style={{
-                  padding: "1rem 2rem",
-                  fontSize: "1.2rem",
-                  backgroundColor: "#aa0000",
-                  color: "white",
-                  border: "none",
-                  borderRadius: "5px",
-                  cursor: "pointer",
-                  fontWeight: "bold",
-                }}
-                onMouseEnter={(e) =>
-                  (e.currentTarget.style.backgroundColor = "#cc0000")
-                }
-                onMouseLeave={(e) =>
-                  (e.currentTarget.style.backgroundColor = "#aa0000")
-                }
               >
-                🚪 Exit Game
+                Exit
               </button>
             </div>
           </div>
@@ -1390,7 +1368,7 @@ const NorthKorea: React.FC = () => {
               fontSize: "8rem",
               fontWeight: "900",
               textShadow: "0 0 20px #ff0000, 0 0 40px #ff0000",
-              animation: "pulse 1s infinite",
+              animation: "countdown-pulse 1s infinite",
             }}
           >
             {countdownValue}
@@ -1405,7 +1383,7 @@ const NorthKorea: React.FC = () => {
               textShadow: "2px 2px 4px rgba(0,0,0,0.8)",
             }}
           >
-            🚨 BATTLE STARTS IN 🚨
+            BATTLE STARTS IN
           </div>
         </div>
       )}
@@ -1419,8 +1397,11 @@ const NorthKorea: React.FC = () => {
             bottom: "16px",
             right: "16px",
             zIndex: 20,
-            color: "rgba(255,255,255,0.55)",
-            fontSize: "11px",
+            color: "rgba(255,255,255,0.85)",
+            fontSize: "12px",
+            background: "rgba(0,0,0,0.45)",
+            padding: "4px 10px",
+            borderRadius: "8px",
             textShadow: "0 1px 2px rgba(0,0,0,0.8)",
             pointerEvents: "none",
             whiteSpace: "nowrap",
@@ -1434,27 +1415,11 @@ const NorthKorea: React.FC = () => {
 
       {/* Full controls card — toggled with H */}
       {isPlaying && !gameOver && showControls && (
-        <div
-          onClick={() => setShowControls(false)}
-          style={{
-            position: "absolute",
-            bottom: "16px",
-            right: "16px",
-            zIndex: 20,
-            background: "rgba(12,12,12,0.78)",
-            color: "white",
-            padding: "10px 12px",
-            borderRadius: "10px",
-            fontSize: "12px",
-            lineHeight: 1.7,
-            backdropFilter: "blur(6px)",
-            cursor: "pointer",
-            display: "grid",
-            gridTemplateColumns: "auto auto",
-            columnGap: "14px",
-          }}
-        >
-          {[
+        <HelpCard
+          title="Controls"
+          onClose={() => setShowControls(false)}
+          style={{ bottom: "16px", right: "16px" }}
+          rows={[
             ["W A S D", "Move"],
             ["Left click / Enter", "Cannon"],
             ["Space", "Machine gun"],
@@ -1469,13 +1434,43 @@ const NorthKorea: React.FC = () => {
               : []),
             ["H", "Hide help"],
             ["Esc", "Exit"],
-          ].map(([k, v]) => (
-            <React.Fragment key={k}>
-              <span style={{ opacity: 0.6, textAlign: "right" }}>{k}</span>
-              <span>{v}</span>
-            </React.Fragment>
-          ))}
-        </div>
+          ]}
+        />
+      )}
+
+      {/* Touch screens: "?" opens a short card about the on-screen controls */}
+      {isTouch && isPlaying && !gameOver && (
+        <>
+          <button
+            type="button"
+            className="tank-help-btn"
+            aria-label="Help: touch controls"
+            aria-expanded={showTouchHelp}
+            onClick={() => setShowTouchHelp((v) => !v)}
+          >
+            ?
+          </button>
+          {showTouchHelp && (
+            <HelpCard
+              title="Touch controls"
+              onClose={() => setShowTouchHelp(false)}
+              style={{ top: "150px", left: "50%", transform: "translateX(-50%)", width: "min(340px, 92vw)" }}
+              rows={[
+                ["Left side", "Touch and drag to drive"],
+                ["Cannon", "Hold to fire the cannon"],
+                ["MG", "Hold to fire the machine gun"],
+                ["Rear", "Hold to look behind"],
+                ...(multiplayerMode
+                  ? [
+                      ["Chat", "Open the chat box"],
+                      ["Talk", "Hold to talk"],
+                      ["Squad", "Hold to see the squad"],
+                    ]
+                  : []),
+              ]}
+            />
+          )}
+        </>
       )}
 
       {/* Enhanced Scroll Indicator - Only show when not playing */}
@@ -1487,7 +1482,8 @@ const NorthKorea: React.FC = () => {
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 20,
-            color: "white",
+            color: "rgba(255,255,255,0.8)",
+            textShadow: "0 1px 3px rgba(0,0,0,0.85)",
             textAlign: "center",
             animation: "bounce 2s infinite",
             background: showScrollHint
@@ -1499,7 +1495,7 @@ const NorthKorea: React.FC = () => {
             transition: "all 0.3s ease",
           }}
         >
-          <div style={{ fontSize: "14px", marginBottom: "8px" }}>
+          <div style={{ fontSize: "14px", marginBottom: "4px" }}>
             {showScrollHint ? "Keep scrolling to see more!" : "Scroll Down"}
           </div>
           <div style={{ fontSize: "24px" }}>↓</div>
@@ -1529,12 +1525,6 @@ const NorthKorea: React.FC = () => {
             lineHeight: "28px",
             padding: 0,
           }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = "rgba(229,72,77,0.9)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = "rgba(0,0,0,0.35)";
-          }}
         >
           ✕
         </button>
@@ -1544,6 +1534,92 @@ const NorthKorea: React.FC = () => {
         body[data-tank-game="on"] .floating-chatbot {
           display: none !important;
         }
+        .tank-menu-btn {
+          width: min(210px, 80vw);
+          padding: 1rem 1rem;
+          font-size: 1.1rem;
+          font-weight: 600;
+          color: #fff;
+          background: rgba(255,255,255,0.12);
+          border: 2px solid rgba(255,255,255,0.55);
+          border-radius: 12px;
+          cursor: pointer;
+          transition: background 0.2s ease, transform 0.2s ease;
+          text-shadow: inherit;
+        }
+        .tank-menu-btn:hover:not(:disabled),
+        .tank-menu-btn:focus-visible:not(:disabled) {
+          background: rgba(255,255,255,0.25);
+          transform: scale(1.04);
+        }
+        .tank-menu-btn:focus-visible {
+          outline: 2px solid #5ab0ff;
+          outline-offset: 3px;
+        }
+        .tank-menu-btn:disabled {
+          cursor: not-allowed;
+          color: rgba(255,255,255,0.6);
+          border-color: rgba(255,255,255,0.25);
+          background: rgba(255,255,255,0.05);
+        }
+        .tank-btn {
+          padding: 0.8rem 1.6rem;
+          min-height: 44px;
+          font-size: 1rem;
+          font-weight: 700;
+          color: #fff;
+          border-radius: 8px;
+          cursor: pointer;
+        }
+        .tank-btn-primary {
+          border: none;
+          background: linear-gradient(135deg, #e60012 0%, #8a000a 100%);
+        }
+        .tank-btn-secondary {
+          background: transparent;
+          border: 1px solid rgba(255,255,255,0.35);
+        }
+        .tank-btn-primary:hover,
+        .tank-btn-primary:focus-visible { filter: brightness(1.15); }
+        .tank-btn-secondary:hover,
+        .tank-btn-secondary:focus-visible { background: rgba(255,255,255,0.1); }
+        .tank-btn:focus-visible,
+        .tank-help-close:focus-visible,
+        .tank-help-btn:focus-visible,
+        .tank-exit:focus-visible {
+          outline: 2px solid #5ab0ff;
+          outline-offset: 2px;
+        }
+        .tank-help-close {
+          width: 32px;
+          height: 32px;
+          border-radius: 50%;
+          border: none;
+          background: rgba(255,255,255,0.1);
+          color: #fff;
+          font-size: 20px;
+          line-height: 1;
+          cursor: pointer;
+          padding: 0;
+        }
+        .tank-help-close:hover { background: rgba(255,255,255,0.22); }
+        .tank-help-btn {
+          position: absolute;
+          top: 66px;
+          right: 16px;
+          z-index: 20;
+          width: 44px;
+          height: 44px;
+          border-radius: 50%;
+          border: 1px solid rgba(255,255,255,0.35);
+          background: rgba(0,0,0,0.45);
+          color: #fff;
+          font-size: 20px;
+          font-weight: 700;
+          cursor: pointer;
+          padding: 0;
+        }
+        .tank-exit:hover { background: rgba(229,72,77,0.9) !important; }
         @keyframes bounce {
           0%, 20%, 50%, 80%, 100% {
             transform: translateX(-50%) translateY(0);

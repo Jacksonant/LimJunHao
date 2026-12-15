@@ -14,7 +14,13 @@ export const PERSON = {
     'Lim Jun Hao is a software engineer who builds interactive 3D web experiences: real-time multiplayer games, scroll-driven 3D storytelling and AI-powered tools that run in the browser.',
   // Public profiles that are definitely his (the site's own source lives here).
   sameAs: ['https://github.com/Jacksonant'],
-} as const;
+  // Optional contact details. Leave undefined until real values exist:
+  // filling any of these in makes the matching button appear in the
+  // Contact block on the home page and /about (nothing else to change).
+  email: undefined as string | undefined,
+  linkedin: undefined as string | undefined,
+  cv: undefined as string | undefined,
+};
 
 export const SITE = {
   name: 'Lim Jun Hao',
@@ -39,16 +45,16 @@ export const PROJECTS = [
   {
     name: 'Tank Battle — real-time multiplayer',
     description:
-      'A browser tank game where players team up against a server-controlled boss. Players connect directly to each other over WebRTC for low-latency movement, with Supabase Realtime as the fallback and a Python (FastAPI) game server running the boss.',
+      'A browser tank game where players team up against a server-controlled boss or fight each other in deathmatch. Players connect directly to each other over WebRTC for low-latency movement, with Supabase Realtime as the fallback and a Python (FastAPI) game server running the boss.',
     tech: ['React Three Fiber', 'Three.js', 'WebRTC', 'Supabase Realtime', 'FastAPI'],
     url: `${SITE_URL}/#hero`,
   },
   {
     name: '3D tank showcase',
     description:
-      'A scroll-driven 3D presentation of a main battle tank, with animated camera moves and on-screen specification panels.',
-    tech: ['Three.js', 'GSAP', 'Framer Motion'],
-    url: SITE_URL,
+      'A scroll-driven 3D presentation of a main battle tank, with animated camera moves and a caption for each view.',
+    tech: ['Three.js', 'React Three Fiber'],
+    url: `${SITE_URL}/#showcase`,
   },
   {
     name: 'AI chatbot',
