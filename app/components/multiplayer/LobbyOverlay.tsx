@@ -75,7 +75,7 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
         })
         .catch(() => undefined);
     void load();
-    const interval = setInterval(load, 10_000);
+    const interval = setInterval(load, 4_000);
     return () => {
       cancelled = true;
       clearInterval(interval);
@@ -248,8 +248,8 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
               </div>
               <div style={{ fontSize: '0.75rem', opacity: 0.6, lineHeight: 1.5 }}>
                 {openMatches.length === 0
-                  ? 'No deathmatch running right now. You\'ll start one; players who pick the same settings join you.'
-                  : 'Playing now (tap to use the same settings):'}
+                  ? 'No deathmatch running right now. You\'ll start one with these settings, and anyone who picks Deathmatch joins you.'
+                  : 'A match is being played. You\'ll join it and play by its settings:'}
               </div>
               {openMatches.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>

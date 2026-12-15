@@ -62,26 +62,33 @@ const initialState: RoomState = {
 const ROOM_PLAYER_CAP = 8;
 
 /**
- * Finds a room with the same mode (and, for deathmatch, the same kill
- * target and rounds) that has capacity (player_count < ROOM_PLAYER_CAP),
- * or creates a new one if all such rooms are full or none exist.
+ * Picks the room to join and returns it with the settings that room uses.
+ *
+ * Boss raid: the oldest boss room with a free seat, else a new one.
+ *
+ * Deathmatch: a match someone is already playing always wins, so friends
+ * land together even if they picked different kill targets or rounds:
+ *   1. a match with players and the same settings,
+ *   2. otherwise the busiest match with players (its settings apply),
+ *   3. otherwise an empty room with the chosen settings,
+ *   4. otherwise a new room with the chosen settings.
+ * The chosen settings only decide the rules of a brand-new match.
  *
  * Multi-room scaling: thousands of users can play concurrently because each
  * room is independent (own boss, own broadcast topic, own player set).
  */
-async function findOrCreateRoom(match: MatchSettings): Promise<string> {
+async function findOrCreateRoom(
+  match: MatchSettings,
+): Promise<{ id: string; match: MatchSettings }> {
   const supabase = getSupabase();
 
-  // Pull the matching rooms + their player counts in two cheap queries.
-  let query = supabase
+  // Pull the rooms of this mode + their player counts in two cheap queries.
+  const { data: rooms, error: selectErr } = await supabase
     .from('game_rooms')
-    .select('id')
+    .select('id,kill_target,rounds')
     .in('status', ['lobby', 'active'])
-    .eq('mode', match.mode);
-  if (match.mode === 'deathmatch') {
-    query = query.eq('kill_target', match.killTarget).eq('rounds', match.rounds);
-  }
-  const { data: rooms, error: selectErr } = await query.order('created_at', { ascending: true });
+    .eq('mode', match.mode)
+    .order('created_at', { ascending: true });
 
   if (selectErr) throw selectErr;
 
@@ -94,17 +101,38 @@ async function findOrCreateRoom(match: MatchSettings): Promise<string> {
 
     if (playersErr) throw playersErr;
 
-    // Count per room (Map preserves insertion order = oldest first).
     const counts = new Map<string, number>();
     for (const id of ids) counts.set(id, 0);
     for (const p of players ?? []) {
       counts.set(p.room_id, (counts.get(p.room_id) ?? 0) + 1);
     }
+    const count = (id: string) => counts.get(id) ?? 0;
+    const hasSeat = (id: string) => count(id) < ROOM_PLAYER_CAP;
+    const settingsOf = (r: { kill_target: number; rounds: number }): MatchSettings => ({
+      mode: match.mode,
+      killTarget: r.kill_target,
+      rounds: r.rounds,
+    });
 
-    // Pick the OLDEST room with capacity. This packs players into existing
-    // rooms instead of fragmenting across many half-empty ones.
-    for (const id of ids) {
-      if ((counts.get(id) ?? 0) < ROOM_PLAYER_CAP) return id;
+    if (match.mode !== 'deathmatch') {
+      // Pick the OLDEST room with capacity. This packs players into
+      // existing rooms instead of fragmenting across many half-empty ones.
+      const room = rooms.find((r) => hasSeat(r.id));
+      if (room) return { id: room.id, match };
+    } else {
+      const same = (r: { kill_target: number; rounds: number }) =>
+        r.kill_target === match.killTarget && r.rounds === match.rounds;
+      const playing = rooms.filter((r) => count(r.id) > 0 && hasSeat(r.id));
+      const exact = playing.find(same);
+      if (exact) return { id: exact.id, match: settingsOf(exact) };
+      if (playing.length > 0) {
+        // Busiest first; ties go to the oldest (rooms are oldest first and
+        // the sort is stable).
+        const busiest = [...playing].sort((a, b) => count(b.id) - count(a.id))[0];
+        return { id: busiest.id, match: settingsOf(busiest) };
+      }
+      const empty = rooms.find((r) => same(r) && count(r.id) === 0);
+      if (empty) return { id: empty.id, match: settingsOf(empty) };
     }
   }
 
@@ -122,7 +150,7 @@ async function findOrCreateRoom(match: MatchSettings): Promise<string> {
 
   if (insertErr) throw insertErr;
   if (!created?.id) throw new Error('Failed to create room');
-  return created.id;
+  return { id: created.id, match };
 }
 
 export function useRoom() {
@@ -175,7 +203,7 @@ export function useRoom() {
     const anonId = getAnonId();
 
     try {
-      const roomId = await findOrCreateRoom(opts.match);
+      const { id: roomId, match } = await findOrCreateRoom(opts.match);
       roomIdRef.current = roomId;
 
       // Insert the player row for this session (leaderboard + persistence).
@@ -251,7 +279,7 @@ export function useRoom() {
       const present = presentPlayers();
       setState({
         roomId,
-        match: opts.match,
+        match,
         status: 'joined',
         error: null,
         players: present.some((p) => p.anonId === anonId) ? present : [...present, self],

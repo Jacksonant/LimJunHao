@@ -340,6 +340,11 @@ const NorthKorea: React.FC = () => {
     if (!multiplayerMode || !anonId || !room.roomId) return;
     const tick = () => {
       const pos = playerPositionRef.current;
+      // A tab in the background (or a phone switched to another app) stops
+      // drawing frames, so its tank can't take hits. Reported as playing,
+      // the boss parked next to that immortal tank and stopped chasing
+      // everyone else. Report it as idle: the server stops targeting it.
+      const hidden = document.visibilityState === "hidden";
       void fetch("/api/player/heartbeat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -348,13 +353,18 @@ const NorthKorea: React.FC = () => {
           anon_id: anonId,
           x: pos.x,
           z: pos.z,
-          idle: !isPlaying,
+          idle: !isPlaying || hidden,
         }),
       }).catch(() => undefined);
     };
     tick();
     const interval = setInterval(tick, isPlaying ? 1000 : 10_000);
-    return () => clearInterval(interval);
+    // Tell the server straight away when the tab hides or comes back.
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [multiplayerMode, isPlaying, anonId, room.roomId]);
 
   // Wake the game server as soon as Online is chosen (while the player is
@@ -409,6 +419,12 @@ const NorthKorea: React.FC = () => {
     prewokeRef.current = true;
     void fetch("/api/boss/health", { cache: "no-store" }).catch(() => undefined);
   };
+  // Deathmatch: joining a match already in progress uses that match's
+  // rules, which can differ from what was picked in the lobby.
+  useEffect(() => {
+    if (room.match) setMatchSettings(room.match);
+  }, [room.match]);
+
   const leaveOnlineMatch = () => {
     void room.leave();
     setLobbyComplete(false);
@@ -1074,7 +1090,7 @@ const NorthKorea: React.FC = () => {
               whiteSpace: "nowrap",
             }}
           >
-            Waiting for opponents with the same settings…
+            Waiting for opponents…
           </div>
         )}
 
