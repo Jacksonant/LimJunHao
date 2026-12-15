@@ -410,11 +410,15 @@ export async function listOpenDeathmatches(): Promise<OpenMatch[]> {
     .select('id,kill_target,rounds')
     .in('status', ['lobby', 'active'])
     .eq('mode', 'deathmatch');
-  if (error || !rooms?.length) return [];
-  const { data: players } = await supabase
+  // Errors throw instead of returning [] so the lobby keeps its last
+  // answer: an empty list reads as "nobody is playing", which was wrong.
+  if (error) throw error;
+  if (!rooms?.length) return [];
+  const { data: players, error: playersErr } = await supabase
     .from('game_players')
     .select('room_id')
     .in('room_id', rooms.map((r) => r.id));
+  if (playersErr) throw playersErr;
   const counts = new Map<string, number>();
   for (const p of players ?? []) counts.set(p.room_id, (counts.get(p.room_id) ?? 0) + 1);
   const bySettings = new Map<string, OpenMatch>();

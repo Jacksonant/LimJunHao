@@ -62,19 +62,30 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
   const [mode, setMode] = useState<GameMode>(DEFAULT_MATCH.mode);
   const [killTarget, setKillTarget] = useState(DEFAULT_MATCH.killTarget);
   const [rounds, setRounds] = useState(DEFAULT_MATCH.rounds);
-  // Deathmatches with players in them right now, so a new player can pick
-  // the same settings and land in the same room.
-  const [openMatches, setOpenMatches] = useState<OpenMatch[]>([]);
+  // Deathmatches with players in them right now. null = not known yet
+  // (first check still running, or every check so far failed), so the
+  // lobby never claims "nobody is playing" without having asked.
+  const [openMatches, setOpenMatches] = useState<OpenMatch[] | null>(null);
   useEffect(() => {
     if (mode !== 'deathmatch') return;
     let cancelled = false;
-    const load = () =>
+    // Checks overlap on a slow connection (one can take longer than the
+    // gap between them). Use any answer newer than the one on screen, so
+    // an older answer can't overwrite a newer one, yet a slow network
+    // still gets answers.
+    let issued = 0;
+    let shown = 0;
+    const load = () => {
+      const seq = ++issued;
       listOpenDeathmatches()
         .then((m) => {
-          if (!cancelled) setOpenMatches(m);
+          if (cancelled || seq <= shown) return;
+          shown = seq;
+          setOpenMatches(m);
         })
-        .catch(() => undefined);
-    void load();
+        .catch(() => undefined); // keep the last answer
+    };
+    load();
     const interval = setInterval(load, 4_000);
     return () => {
       cancelled = true;
@@ -247,11 +258,13 @@ const LobbyOverlay: React.FC<LobbyOverlayProps> = ({ onReady, onCancel }) => {
                 </div>
               </div>
               <div style={{ fontSize: '0.75rem', opacity: 0.6, lineHeight: 1.5 }}>
-                {openMatches.length === 0
-                  ? 'No deathmatch running right now. You\'ll start one with these settings, and anyone who picks Deathmatch joins you.'
-                  : 'A match is being played. You\'ll join it and play by its settings:'}
+                {openMatches === null
+                  ? 'Checking for a match being played…'
+                  : openMatches.length === 0
+                    ? 'No deathmatch running right now. You\'ll start one with these settings, and anyone who picks Deathmatch joins you.'
+                    : 'A match is being played. You\'ll join it and play by its settings:'}
               </div>
-              {openMatches.length > 0 && (
+              {openMatches && openMatches.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
                   {openMatches.map((m) => {
                     const active = m.killTarget === killTarget && m.rounds === rounds;
